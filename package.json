@@ -1,0 +1,27 @@
+{
+  "name": "vocalearn",
+  "version": "1.0.0",
+  "private": true,
+  "description": "VocaLearn — AI-Powered English Learning & Typing Practice Platform",
+  "scripts": {
+    "install:all": "npm install --prefix client && npm install --prefix server",
+    "dev:client": "npm run dev --prefix client",
+    "dev:server": "npm run dev --prefix server",
+    "client": "npm run dev --prefix client",
+    "server": "npm run dev --prefix server",
+    "build:client": "npm run build --prefix client",
+    "build:server": "npm run build --prefix server",
+    "build": "npm run build:server && npm run build:client",
+    "test": "npm run test --prefix client"
+  },
+  "keywords": [
+    "vocalearn",
+    "typing",
+    "english-learning",
+    "react",
+    "typescript",
+    "express"
+  ],
+  "author": "VocaLearn Team",
+  "license": "ISC"
+}
