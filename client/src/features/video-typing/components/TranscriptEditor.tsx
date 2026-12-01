@@ -46,7 +46,9 @@ export const TranscriptEditor: React.FC<TranscriptEditorProps> = ({
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTimeMs, setCurrentTimeMs] = useState<number>(0);
   const [auditioningSegmentId, setAuditioningSegmentId] = useState<string | null>(null);
+  const [videoLoadError, setVideoLoadError] = useState<string | null>(null);
   const auditionEndMsRef = useRef<number | null>(null);
+  const pendingPlayAfterSeekRef = useRef<boolean>(false);
 
   // Time formatting helper for inputs (e.g. "00:03.500")
   const formatSecondsInput = (ms: number): string => {
@@ -74,18 +76,45 @@ export const TranscriptEditor: React.FC<TranscriptEditorProps> = ({
     }
   };
 
-  // Audition a specific segment
+  // Audition a specific segment (plays the exact original audio segment between startMs and endMs)
   const playSegment = (segment: TranscriptSegment) => {
-    if (!videoRef.current) return;
+    const video = videoRef.current;
+    if (!video) return;
 
-    videoRef.current.currentTime = segment.startMs / 1000;
-    auditionEndMsRef.current = segment.endMs;
-    setAuditioningSegmentId(segment.id);
-    videoRef.current.play().then(() => {
-      setIsPlaying(true);
-    }).catch(() => {
+    if (auditioningSegmentId === segment.id && isPlaying) {
+      video.pause();
       setIsPlaying(false);
-    });
+      auditionEndMsRef.current = null;
+      setAuditioningSegmentId(null);
+      pendingPlayAfterSeekRef.current = false;
+      return;
+    }
+
+    const targetSec = Math.max(0, segment.startMs / 1000);
+    auditionEndMsRef.current = segment.playbackEndMs ?? segment.endMs;
+    setAuditioningSegmentId(segment.id);
+    setVideoLoadError(null);
+
+    if (Math.abs(video.currentTime - targetSec) > 0.05) {
+      pendingPlayAfterSeekRef.current = true;
+      video.currentTime = targetSec;
+    } else {
+      pendingPlayAfterSeekRef.current = false;
+      video
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => setIsPlaying(false));
+    }
+  };
+
+  const handleSeeked = () => {
+    const video = videoRef.current;
+    if (!video || !pendingPlayAfterSeekRef.current) return;
+    pendingPlayAfterSeekRef.current = false;
+    video
+      .play()
+      .then(() => setIsPlaying(true))
+      .catch(() => setIsPlaying(false));
   };
 
   const togglePlayPause = () => {
@@ -113,7 +142,18 @@ export const TranscriptEditor: React.FC<TranscriptEditorProps> = ({
 
   const updateSegmentTimes = (id: string, startMs: number, endMs: number) => {
     setSegments((prev) =>
-      prev.map((seg) => (seg.id === id ? { ...seg, startMs, endMs } : seg))
+      prev.map((seg) => {
+        if (seg.id !== id) return seg;
+        const endEdited = endMs !== seg.endMs;
+        return {
+          ...seg,
+          startMs,
+          endMs,
+          ...(endEdited
+            ? { playbackEndMs: endMs, boundaryDetectionMethod: 'manual-override' as const }
+            : {}),
+        };
+      })
     );
   };
 
@@ -184,6 +224,7 @@ export const TranscriptEditor: React.FC<TranscriptEditorProps> = ({
       title: title.trim() || initialLesson.title,
       difficulty,
       segments: cleanedSegments,
+      boundaryAligned: true,
     };
 
     onConfirmPractice(finalLesson);
@@ -291,11 +332,26 @@ export const TranscriptEditor: React.FC<TranscriptEditorProps> = ({
               ref={videoRef}
               src={initialLesson.videoUrl}
               onTimeUpdate={handleTimeUpdate}
+              onSeeked={handleSeeked}
               onPlay={() => setIsPlaying(true)}
               onPause={() => setIsPlaying(false)}
+              onEnded={() => {
+                setIsPlaying(false);
+                auditionEndMsRef.current = null;
+                setAuditioningSegmentId(null);
+              }}
+              onError={() => {
+                setIsPlaying(false);
+                setVideoLoadError('Unable to play the video preview stream.');
+              }}
               className="w-full aspect-video object-contain bg-black"
               playsInline
             />
+            {videoLoadError && (
+              <div className="px-3 py-2 bg-rose-950/90 text-rose-200 text-xs text-center">
+                {videoLoadError}
+              </div>
+            )}
 
             {/* Video overlay controls */}
             <div className="p-3 bg-slate-900/90 flex items-center justify-between text-xs text-white">

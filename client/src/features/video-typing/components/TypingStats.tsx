@@ -1,18 +1,20 @@
 /**
- * VocaLearn — TypingStats Component
- * Real-time metric counters (Net WPM, Accuracy, Unresolved Errors, Completion, Time).
+ * VocaLearn — Compact TypingStats Strip
+ * Telemetry bar displaying Net WPM, Accuracy, Errors, Sentences, Time, and Completion
+ * in a clean architectural strip without heavy multi-card clutter.
  */
 
 import React from 'react';
-import { Zap, Target, AlertCircle, BarChart3, Clock, CheckCircle2 } from 'lucide-react';
 import type { TypingMetrics } from '../types';
 import { formatAccuracy } from '../utils/typingMetrics';
+import { AnimatedCounter } from '../../../components/common/AnimatedCounter';
 
 export interface TypingStatsProps {
   metrics: TypingMetrics;
   sessionStatus: 'idle' | 'active' | 'paused' | 'completed';
   completedSentences: number;
   totalSentences: number;
+  progressLabel?: string;
 }
 
 function formatElapsed(seconds: number): string {
@@ -27,117 +29,148 @@ export const TypingStats: React.FC<TypingStatsProps> = ({
   sessionStatus,
   completedSentences,
   totalSentences,
+  progressLabel = 'Sentences',
 }) => {
-  const accuracyStr = formatAccuracy(metrics.accuracy);
-  const isIdle = sessionStatus === 'idle';
+  const isBeforePractice = sessionStatus === 'idle' && metrics.totalKeystrokes === 0;
+  const accuracyStr = isBeforePractice ? 'N/A' : formatAccuracy(metrics.accuracy);
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-      {/* Net WPM */}
-      <div className="bg-white dark:bg-surface-cardDark p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-        <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-          <span className="text-xs font-semibold uppercase tracking-wider">Net WPM</span>
-          <Zap className="w-4 h-4 text-brand-500" />
-        </div>
-        <div className="mt-2 flex items-baseline gap-1">
-          <span className="text-2xl font-bold font-mono text-brand-600 dark:text-brand-400">
-            {isIdle ? '--' : metrics.netWpm}
+    <div
+      role="region"
+      aria-label="Live typing telemetry"
+      className="bg-white dark:bg-[#121218] rounded-xl border border-zinc-200/85 dark:border-white/[0.08] overflow-hidden shrink-0"
+    >
+      <div className="grid grid-cols-3 md:grid-cols-3 xl:grid-cols-6 divide-y sm:divide-y xl:divide-y-0 sm:divide-x divide-zinc-200/70 dark:divide-white/[0.06]">
+        {/* Net WPM */}
+        <div className="px-3 py-2 flex flex-col justify-between">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-zinc-500 dark:text-zinc-400">
+            Net WPM
           </span>
-          <span className="text-xs text-slate-400">wpm</span>
+          <div className="mt-0.5 flex items-baseline gap-1 font-mono tabular-nums">
+            {isBeforePractice ? (
+              <span className="text-sm sm:text-base font-semibold text-zinc-400 dark:text-zinc-500">
+                N/A
+              </span>
+            ) : (
+              <>
+                <span className="text-sm sm:text-base font-bold text-brand-600 dark:text-brand-400">
+                  <AnimatedCounter
+                    value={metrics.netWpm}
+                    durationMs={220}
+                    startFromZero={false}
+                  />
+                </span>
+                <span className="text-[10px] text-zinc-400">wpm</span>
+              </>
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* Accuracy */}
-      <div className="bg-white dark:bg-surface-cardDark p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-        <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-          <span className="text-xs font-semibold uppercase tracking-wider">Accuracy</span>
-          <Target className="w-4 h-4 text-emerald-500" />
-        </div>
-        <div className="mt-2 flex items-baseline gap-1">
-          <span
-            className={`text-2xl font-bold font-mono ${
-              metrics.accuracy === null
-                ? 'text-slate-400'
-                : metrics.accuracy >= 95
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : metrics.accuracy >= 85
-                ? 'text-amber-500'
-                : 'text-rose-500'
-            }`}
-          >
-            {accuracyStr}
+        {/* Accuracy */}
+        <div className="px-3 py-2 flex flex-col justify-between">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-zinc-500 dark:text-zinc-400">
+            Accuracy
           </span>
-        </div>
-      </div>
-
-      {/* Unresolved Errors */}
-      <div className="bg-white dark:bg-surface-cardDark p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-        <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-          <span className="text-xs font-semibold uppercase tracking-wider">Errors</span>
-          <AlertCircle
-            className={`w-4 h-4 ${
-              metrics.unresolvedErrors > 0 ? 'text-rose-500' : 'text-slate-400'
-            }`}
-          />
-        </div>
-        <div className="mt-2 flex items-baseline gap-1">
-          <span
-            className={`text-2xl font-bold font-mono ${
-              metrics.unresolvedErrors > 0
-                ? 'text-rose-600 dark:text-rose-400'
-                : 'text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            {metrics.unresolvedErrors}
-          </span>
-          {metrics.correctedErrors > 0 && (
-            <span className="text-xs text-slate-400">
-              ({metrics.correctedErrors} fixed)
+          <div className="mt-0.5 font-mono tabular-nums">
+            <span
+              className={`text-sm sm:text-base font-bold ${
+                isBeforePractice || metrics.accuracy === null
+                  ? 'text-zinc-400 dark:text-zinc-500 font-semibold'
+                  : metrics.accuracy >= 95
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : metrics.accuracy >= 85
+                      ? 'text-amber-500'
+                      : 'text-rose-500'
+              }`}
+            >
+              {accuracyStr}
             </span>
-          )}
+          </div>
         </div>
-      </div>
 
-      {/* Progress */}
-      <div className="bg-white dark:bg-surface-cardDark p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-        <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-          <span className="text-xs font-semibold uppercase tracking-wider">Sentences</span>
-          <BarChart3 className="w-4 h-4 text-blue-500" />
-        </div>
-        <div className="mt-2 flex items-baseline gap-1">
-          <span className="text-2xl font-bold font-mono text-slate-800 dark:text-slate-100">
-            {completedSentences}
+        {/* Errors */}
+        <div className="px-3 py-2 flex flex-col justify-between">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-zinc-500 dark:text-zinc-400">
+            Errors
           </span>
-          <span className="text-xs text-slate-400">/ {totalSentences}</span>
+          <div className="mt-0.5 flex items-baseline gap-1 font-mono tabular-nums">
+            {isBeforePractice ? (
+              <span className="text-sm sm:text-base font-semibold text-zinc-400 dark:text-zinc-500">
+                N/A
+              </span>
+            ) : (
+              <>
+                <span
+                  className={`text-sm sm:text-base font-bold ${
+                    metrics.unresolvedErrors > 0
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-zinc-900 dark:text-zinc-100'
+                  }`}
+                >
+                  <AnimatedCounter
+                    value={metrics.unresolvedErrors}
+                    durationMs={180}
+                    startFromZero={false}
+                  />
+                </span>
+                {metrics.correctedErrors > 0 && (
+                  <span className="text-[10px] text-zinc-400">
+                    ({metrics.correctedErrors})
+                  </span>
+                )}
+              </>
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* Time */}
-      <div className="bg-white dark:bg-surface-cardDark p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-        <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-          <span className="text-xs font-semibold uppercase tracking-wider">Time</span>
-          <Clock className="w-4 h-4 text-purple-500" />
-        </div>
-        <div className="mt-2 flex items-baseline gap-1">
-          <span className="text-2xl font-bold font-mono text-slate-800 dark:text-slate-100">
-            {isIdle ? '00:00' : formatElapsed(metrics.elapsedSeconds)}
+        {/* Sentences */}
+        <div className="px-3 py-2 flex flex-col justify-between">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-zinc-500 dark:text-zinc-400">
+            {progressLabel}
           </span>
+          <div className="mt-0.5 flex items-baseline gap-1 font-mono tabular-nums">
+            <span className="text-sm sm:text-base font-bold text-zinc-900 dark:text-zinc-100">
+              {completedSentences}
+            </span>
+            <span className="text-[11px] text-zinc-400">/ {totalSentences}</span>
+          </div>
         </div>
-      </div>
 
-      {/* Completion */}
-      <div className="bg-white dark:bg-surface-cardDark p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-        <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-          <span className="text-xs font-semibold uppercase tracking-wider">Completion</span>
-          <CheckCircle2 className="w-4 h-4 text-teal-500" />
-        </div>
-        <div className="mt-2 flex items-baseline gap-1">
-          <span className="text-2xl font-bold font-mono text-slate-800 dark:text-slate-100">
-            {metrics.completionPercentage}%
+        {/* Time */}
+        <div className="px-3 py-2 flex flex-col justify-between">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-zinc-500 dark:text-zinc-400">
+            Time
           </span>
+          <div className="mt-0.5 font-mono tabular-nums">
+            <span
+              className={`text-sm sm:text-base font-bold ${
+                isBeforePractice
+                  ? 'text-zinc-400 dark:text-zinc-500 font-semibold'
+                  : 'text-zinc-900 dark:text-zinc-100'
+              }`}
+            >
+              {isBeforePractice ? '00:00' : formatElapsed(metrics.elapsedSeconds)}
+            </span>
+          </div>
+        </div>
+
+        {/* Completion */}
+        <div className="px-3 py-2 flex flex-col justify-between">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-zinc-500 dark:text-zinc-400">
+            Completion
+          </span>
+          <div className="mt-0.5 font-mono tabular-nums">
+            <span className="text-sm sm:text-base font-bold text-zinc-900 dark:text-zinc-100">
+              <AnimatedCounter
+                value={metrics.completionPercentage}
+                durationMs={220}
+                suffix="%"
+                startFromZero={false}
+              />
+            </span>
+          </div>
         </div>
       </div>
     </div>
   );
 };
-

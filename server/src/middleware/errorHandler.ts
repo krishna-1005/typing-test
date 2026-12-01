@@ -17,6 +17,7 @@ export const errorHandler = (
 
   res.status(statusCode).json({
     success: false,
+    error: err.message || 'Internal Server Error',
     message: err.message || 'Internal Server Error',
     stack: config.nodeEnv === 'development' ? err.stack : undefined,
   });

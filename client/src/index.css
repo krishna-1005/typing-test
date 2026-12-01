@@ -2,24 +2,188 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --vl-bg: #f9f9fb;
+  --vl-surface: #ffffff;
+  --vl-surface-subtle: #f3f3f7;
+  --vl-border: rgba(24, 24, 27, 0.08);
+  --vl-border-strong: rgba(24, 24, 27, 0.14);
+  --vl-accent: #7c3aed;
+  --vl-accent-soft: rgba(124, 58, 237, 0.1);
+}
+
+.dark {
+  --vl-bg: #09090d;
+  --vl-surface: #16161e;
+  --vl-surface-subtle: #101016;
+  --vl-border: rgba(255, 255, 255, 0.08);
+  --vl-border-strong: rgba(255, 255, 255, 0.15);
+  --vl-accent: #8b5cf6;
+  --vl-accent-soft: rgba(139, 92, 246, 0.14);
+}
+
 @layer base {
-  body {
-    @apply bg-surface-light text-slate-900 dark:bg-surface-darker dark:text-slate-100 transition-colors duration-200 antialiased;
+  html {
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--vl-bg);
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--vl-accent);
+    outline-offset: 2px;
   }
 }
 
-/* Custom scrollbars */
+/* Precision numeric alignment across metrics, timestamps, and tables */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.editorial-serif {
+  font-family: 'Instrument Serif', Georgia, serif;
+  letter-spacing: -0.02em;
+}
+
+/* Studio hairline surfaces */
+.studio-card {
+  background-color: var(--vl-surface);
+  border: 1px solid var(--vl-border);
+}
+
+.studio-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(124, 58, 237, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(124, 58, 237, 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.dark .studio-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+}
+
+/* Live acoustic waveform visualizer bars */
+@keyframes vlWaveEqualizer {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes vlWaveSoftA {
+  0%, 100% {
+    transform: scaleY(0.24);
+    opacity: 0.65;
+  }
+  45% {
+    transform: scaleY(0.95);
+    opacity: 1;
+  }
+  75% {
+    transform: scaleY(0.5);
+    opacity: 0.85;
+  }
+}
+
+@keyframes vlWaveSoftB {
+  0%, 100% {
+    transform: scaleY(0.32);
+    opacity: 0.7;
+  }
+  35% {
+    transform: scaleY(0.72);
+    opacity: 0.9;
+  }
+  65% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes vlWaveSoftC {
+  0%, 100% {
+    transform: scaleY(0.45);
+    opacity: 0.75;
+  }
+  50% {
+    transform: scaleY(0.22);
+    opacity: 0.6;
+  }
+  80% {
+    transform: scaleY(0.86);
+    opacity: 0.95;
+  }
+}
+
+.vl-wave-bar {
+  transform-origin: bottom;
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+.vl-wave-bar-centered {
+  transform-origin: center;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+}
+
+.vl-wave-bar-active {
+  animation: vlWaveEqualizer 920ms ease-in-out infinite;
+}
+
+.vl-wave-organic-a {
+  animation: vlWaveSoftA 1280ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.vl-wave-organic-b {
+  animation: vlWaveSoftB 1520ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.vl-wave-organic-c {
+  animation: vlWaveSoftC 1160ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Subtle custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
 ::-webkit-scrollbar-thumb {
-  @apply bg-slate-300 dark:bg-slate-700 rounded-full;
+  background: rgba(113, 113, 122, 0.28);
+  border-radius: 9999px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
-  @apply bg-slate-400 dark:bg-slate-600;
+  background: rgba(113, 113, 122, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

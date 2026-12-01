@@ -14,6 +14,7 @@ import {
   evaluateCharacters,
   computeTypingMetrics,
   isSentenceCompleted,
+  calculateKeystrokeStats,
 } from '../utils/typingMetrics';
 
 export type SessionStatus = 'idle' | 'active' | 'paused' | 'completed';
@@ -116,16 +117,14 @@ export function useTypingEngine({
     return () => clearInterval(interval);
   }, [sessionStatus]);
 
-  // Handle character addition
+  // Handle character addition (never rejects characters due to mismatches or length)
   const handleKeyPress = useCallback(
     (char: string) => {
-      if (sessionStatusRef.current === 'completed' || completionHandledRef.current) {
-        return;
-      }
-
       // Resume or start timer
-      if (sessionStatusRef.current === 'idle') {
-        startTimeRef.current = performance.now();
+      if (sessionStatusRef.current === 'idle' || sessionStatusRef.current === 'completed') {
+        if (startTimeRef.current === null) {
+          startTimeRef.current = performance.now();
+        }
         setSessionStatus('active');
       } else if (sessionStatusRef.current === 'paused') {
         if (pauseStartTimeRef.current !== null) {
@@ -137,26 +136,25 @@ export function useTypingEngine({
 
       const currentTyped = typedRef.current;
       const target = targetRef.current;
-      const nextIndex = currentTyped.length;
+      const newTyped = currentTyped + char;
 
-      // Don't accept input beyond target length in strict mode
-      if (modeRef.current === 'strict' && nextIndex >= target.length) {
-        return;
-      }
-
-      const expectedChar = target[nextIndex];
-      const isMismatch = expectedChar === undefined || char !== expectedChar;
+      const prevStats = calculateKeystrokeStats(target, currentTyped, 0, 0);
+      const nextStats = calculateKeystrokeStats(target, newTyped, 0, 0);
+      const isMismatch = nextStats.unresolvedErrors > prevStats.unresolvedErrors;
 
       const newRawErrors = isMismatch ? rawErrorsRef.current + 1 : rawErrorsRef.current;
       const newKeystrokes = totalKeystrokesRef.current + 1;
-      const newTyped = currentTyped + char;
 
       setRawErrors(newRawErrors);
       setTotalKeystrokes(newKeystrokes);
       setTyped(newTyped);
 
-      // Check completion
-      if (isSentenceCompleted(target, newTyped, modeRef.current) && !completionHandledRef.current) {
+      // Fire optional callback once on completion without blocking subsequent typing/editing
+      if (
+        onSentenceComplete &&
+        isSentenceCompleted(target, newTyped, modeRef.current) &&
+        !completionHandledRef.current
+      ) {
         completionHandledRef.current = true;
         setSessionStatus('completed');
 
@@ -179,18 +177,14 @@ export function useTypingEngine({
           replayCount: 0,
         };
 
-        onSentenceComplete?.(result);
+        onSentenceComplete(result);
       }
     },
     [getElapsedSeconds, onSentenceComplete]
   );
 
-  // Handle backspace
+  // Handle backspace freely regardless of current accuracy or completion state
   const handleBackspace = useCallback(() => {
-    if (sessionStatusRef.current === 'completed' || completionHandledRef.current) {
-      return;
-    }
-
     const currentTyped = typedRef.current;
     if (currentTyped.length === 0) {
       return;
@@ -199,25 +193,60 @@ export function useTypingEngine({
     setTyped((prev) => prev.slice(0, -1));
   }, []);
 
-  // Handle generic input change event (handles paste, typing, mobile IME)
+  // Handle generic input change event (handles paste, typing, selection replace, mid-word edits, mobile IME)
   const handleInput = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const incoming = e.target.value;
       const current = typedRef.current;
 
-      if (incoming.length > current.length) {
-        // Appending characters
+      if (incoming === current) {
+        return;
+      }
+
+      if (incoming.startsWith(current)) {
+        // Pure append at end
         const addedChars = incoming.slice(current.length);
         for (const ch of addedChars) {
           handleKeyPress(ch);
         }
-      } else if (incoming.length < current.length) {
-        // Deleting characters
+        return;
+      }
+
+      if (current.startsWith(incoming)) {
+        // Pure backspace / deletion at end
         const deleteCount = current.length - incoming.length;
         for (let i = 0; i < deleteCount; i++) {
           handleBackspace();
         }
+        return;
       }
+
+      // Mid-string insertion, selection deletion, or paste replacement
+      if (sessionStatusRef.current === 'idle' || sessionStatusRef.current === 'completed') {
+        if (startTimeRef.current === null) {
+          startTimeRef.current = performance.now();
+        }
+        setSessionStatus('active');
+      } else if (sessionStatusRef.current === 'paused') {
+        if (pauseStartTimeRef.current !== null) {
+          totalPausedTimeRef.current += performance.now() - pauseStartTimeRef.current;
+          pauseStartTimeRef.current = null;
+        }
+        setSessionStatus('active');
+      }
+
+      const target = targetRef.current;
+      const prevStats = calculateKeystrokeStats(target, current, 0, 0);
+      const nextStats = calculateKeystrokeStats(target, incoming, 0, 0);
+      const addedDelta = Math.max(0, incoming.length - current.length);
+      const addedErrors = Math.max(0, nextStats.unresolvedErrors - prevStats.unresolvedErrors);
+
+      const newKeystrokes = totalKeystrokesRef.current + (addedDelta > 0 ? addedDelta : 0);
+      const newRawErrors = rawErrorsRef.current + addedErrors;
+
+      setTotalKeystrokes(newKeystrokes);
+      setRawErrors(newRawErrors);
+      setTyped(incoming);
     },
     [handleKeyPress, handleBackspace]
   );

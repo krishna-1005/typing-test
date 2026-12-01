@@ -4,6 +4,8 @@
  * target spoken transcript and user's typed submission.
  */
 
+import { normalizeTypingText } from './typingMetrics';
+
 export type WordDiffStatus = 'correct' | 'missing' | 'extra';
 
 export interface WordDiffToken {
@@ -22,13 +24,10 @@ export interface WordDiffResult {
 }
 
 /**
- * Normalizes a word token for fuzzy matching (lowercased, stripped of common punctuation)
+ * Normalizes a word token for flexible matching (lowercased, punctuation/special chars removed, whitespace trimmed)
  */
 export function normalizeWord(word: string): string {
-  return word
-    .toLowerCase()
-    .replace(/[.,/#!$%^&*;:{}=\-_`~()?"'’]/g, '')
-    .trim();
+  return normalizeTypingText(word);
 }
 
 /**
@@ -46,9 +45,7 @@ export function computeWordDiff(target: string, typed: string): WordDiffResult {
   const targetWords = splitWords(target);
   const typedWords = splitWords(typed);
 
-  const cleanTarget = target.trim();
-  const cleanTyped = typed.trim();
-  const isExactMatch = cleanTarget.toLowerCase() === cleanTyped.toLowerCase();
+  const isExactMatch = normalizeTypingText(target) === normalizeTypingText(typed);
 
   const n = targetWords.length;
   const m = typedWords.length;

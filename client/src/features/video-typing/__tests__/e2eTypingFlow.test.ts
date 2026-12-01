@@ -5,7 +5,6 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { sampleLessons } from '../data/sampleLessons';
 import {
   evaluateCharacters,
   calculateGrossWpm,
@@ -15,13 +14,52 @@ import {
   aggregateSessionMetrics,
   calculateXpReward,
 } from '../utils/typingMetrics';
-import type { SentenceSessionResult } from '../types';
+import type { SentenceSessionResult, VideoLesson } from '../types';
 import { computeWordDiff } from '../utils/wordDiff';
 
-describe('QA Test 1 & 2: Complete Lesson Typing Simulation (Strict vs Relaxed)', () => {
-  const lesson = sampleLessons[0]; // English Basics
+const testDialogueLesson: VideoLesson = {
+  id: 'qa-dialogue-lesson',
+  title: 'Dialogue Practice Fixture',
+  contentTitle: 'Modern Dialogue Practice',
+  sceneTitle: 'Conversational Exchange',
+  releaseYear: 2024,
+  description: 'Verified dialogue test fixture for typing engine simulation.',
+  category: 'recent-movies',
+  difficulty: 'beginner',
+  audioLanguage: 'en',
+  transcriptLanguage: 'en',
+  videoUrl: '/api/videos/sample-dialogue.mp4',
+  durationMs: 65000,
+  license: 'Test Fixture',
+  segments: [
+    {
+      id: 'qa-seg-0',
+      sentenceIndex: 0,
+      startMs: 1000,
+      endMs: 5500,
+      text: 'I thought we agreed to meet here before sunset.',
+    },
+    {
+      id: 'qa-seg-1',
+      sentenceIndex: 1,
+      startMs: 6200,
+      endMs: 11400,
+      text: 'The traffic across the bridge took much longer than expected.',
+    },
+    {
+      id: 'qa-seg-2',
+      sentenceIndex: 2,
+      startMs: 12500,
+      endMs: 18000,
+      text: 'Either way, I am glad you made it in time.',
+    },
+  ],
+};
 
-  it('completes an entire 5-sentence lesson in Strict Mode with 100% accuracy', () => {
+describe('QA Test 1 & 2: Complete Lesson Typing Simulation (Strict vs Relaxed)', () => {
+  const lesson = testDialogueLesson;
+
+  it('completes an entire lesson in Strict Mode with 100% accuracy', () => {
     const results: SentenceSessionResult[] = [];
 
     lesson.segments.forEach((seg, idx) => {
@@ -59,7 +97,7 @@ describe('QA Test 1 & 2: Complete Lesson Typing Simulation (Strict vs Relaxed)',
       });
     });
 
-    expect(results).toHaveLength(5);
+    expect(results).toHaveLength(lesson.segments.length);
 
     // Aggregate overall metrics
     const overall = aggregateSessionMetrics(results);
@@ -68,7 +106,7 @@ describe('QA Test 1 & 2: Complete Lesson Typing Simulation (Strict vs Relaxed)',
     expect(overall.totalKeystrokes).toBe(
       lesson.segments.reduce((acc, s) => acc + s.text.length, 0)
     );
-    expect(overall.elapsedSeconds).toBe(60.0);
+    expect(overall.elapsedSeconds).toBe(lesson.segments.length * 12);
 
     // XP calculation
     const xp = calculateXpReward(overall, lesson.difficulty);
@@ -125,8 +163,8 @@ describe('QA Test 1 & 2: Complete Lesson Typing Simulation (Strict vs Relaxed)',
 });
 
 describe('QA Test 3: Video Timestamps & Segment Sequences', () => {
-  it('all lessons have non-overlapping, chronologically ordered segment timestamps', () => {
-    sampleLessons.forEach((lesson) => {
+  it('lesson has non-overlapping, chronologically ordered segment timestamps', () => {
+    [testDialogueLesson].forEach((lesson) => {
       let prevEnd = 0;
       lesson.segments.forEach((seg, idx) => {
         expect(seg.sentenceIndex).toBe(idx);

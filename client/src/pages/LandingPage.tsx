@@ -1,305 +1,605 @@
-import React from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
-  Sparkles,
   Play,
+  Pause,
   ArrowRight,
   Video,
-  Headphones,
-  BookOpen,
-  Zap,
-  ShieldCheck,
   Check,
-  Keyboard,
-  Globe,
+  Sparkles,
+  SlidersHorizontal,
+  Volume2,
+  BarChart3,
+  Clock,
+  ChevronRight,
+  Layers,
 } from 'lucide-react';
+import { VocaLearnLogo } from '../components/common/VocaLearnLogo';
 import { ThemeToggle } from '../components/common/ThemeToggle';
+import { AudioWaveform } from '../components/common/AudioWaveform';
+import { AuthModal } from '../components/common/AuthModal';
+import { loadLearnerProfile } from '../services/userProfileService';
+
+type PreviewMode = 'smart-sentence' | 'continuous';
 
 export const LandingPage: React.FC = () => {
+  const navigate = useNavigate();
+  const [previewPlaying, setPreviewPlaying] = useState(true);
+  const [previewMode, setPreviewMode] = useState<PreviewMode>('smart-sentence');
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signup');
+  const profile = loadLearnerProfile();
+
+  const openAuth = (mode: 'signin' | 'signup') => {
+    setAuthMode(mode);
+    setAuthModalOpen(true);
+  };
+
   return (
-    <div className="min-h-screen bg-surface-light dark:bg-surface-darker text-slate-900 dark:text-slate-100 flex flex-col transition-colors">
-      {/* Top Navigation */}
-      <header className="sticky top-0 z-30 w-full bg-white/80 dark:bg-surface-darker/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-brand-600 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-brand-500/25">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <span className="font-extrabold text-xl tracking-tight text-slate-900 dark:text-white">
-              Voca<span className="text-brand-600 dark:text-brand-400">Learn</span>
-            </span>
+    <div className="min-h-screen bg-surface-light dark:bg-surface-darker text-zinc-950 dark:text-zinc-100 flex flex-col transition-colors">
+      {/* Editorial Top Header */}
+      <header className="sticky top-0 z-40 h-16 border-b border-zinc-200/80 dark:border-white/[0.07] bg-white/85 dark:bg-surface-darker/85 backdrop-blur-xl">
+        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+          <Link to="/" className="focus:outline-none">
+            <VocaLearnLogo size="md" />
           </Link>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
-            <Link to="/features" className="hover:text-brand-600 dark:hover:text-brand-400 transition-colors">
-              Features
-            </Link>
-            <Link to="/pricing" className="hover:text-brand-600 dark:hover:text-brand-400 transition-colors">
-              Pricing
-            </Link>
-            <Link to="/about" className="hover:text-brand-600 dark:hover:text-brand-400 transition-colors">
-              About
+          <nav
+            aria-label="Primary"
+            className="hidden md:flex items-center gap-8 text-[13px] font-medium text-zinc-600 dark:text-zinc-400"
+          >
+            <a
+              href="#workflow"
+              className="hover:text-zinc-950 dark:hover:text-white transition-colors"
+            >
+              Architecture
+            </a>
+            <a
+              href="#modes"
+              className="hover:text-zinc-950 dark:hover:text-white transition-colors"
+            >
+              Practice Modes
+            </a>
+            <a
+              href="#precision"
+              className="hover:text-zinc-950 dark:hover:text-white transition-colors"
+            >
+              Analytics
+            </a>
+            <Link
+              to="/dashboard"
+              className="hover:text-zinc-950 dark:hover:text-white transition-colors"
+            >
+              Dashboard
             </Link>
           </nav>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <ThemeToggle />
+
+            {profile.isSignedIn ? (
+              <Link
+                to="/dashboard"
+                className="hidden sm:inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] hover:border-zinc-300 dark:hover:border-white/20 transition-colors"
+              >
+                {profile.name}
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => openAuth('signin')}
+                className="hidden sm:inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/[0.06] transition-colors"
+              >
+                Sign in
+              </button>
+            )}
+
             <Link
-              to="/dashboard"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-semibold text-sm shadow-md shadow-brand-500/25 transition-all hover:scale-102"
+              to="/practice/video"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white shadow-sm transition-all"
             >
-              <span>Go to App</span>
-              <ArrowRight className="w-4 h-4" />
+              <span>Open Studio</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
         </div>
       </header>
 
-      {/* Hero Section */}
-      <section className="relative pt-20 pb-24 overflow-hidden">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 text-center">
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-brand-50 dark:bg-brand-950/80 border border-brand-200 dark:border-brand-800 text-brand-700 dark:text-brand-300 text-xs sm:text-sm font-semibold mb-6 shadow-sm">
-            <Sparkles className="w-4 h-4 text-brand-600 dark:text-brand-400" />
-            Production-Ready AI-Powered English & Typing SaaS
-          </div>
+      {/* Main Content */}
+      <main className="flex-1">
+        {/* Hero Section */}
+        <section className="relative overflow-hidden border-b border-zinc-200/80 dark:border-white/[0.06] studio-grid-bg">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-[420px] bg-gradient-to-b from-brand-500/[0.07] via-transparent to-transparent dark:from-brand-500/[0.12]"
+          />
 
-          <h1 className="text-4xl sm:text-6xl font-extrabold text-slate-900 dark:text-white tracking-tight max-w-4xl mx-auto leading-tight sm:leading-tight">
-            Learn English. <br className="hidden sm:inline" />
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-brand-600 via-indigo-500 to-cyan-500">
-              Listen Better. Type Faster.
-            </span>
-          </h1>
+          <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 pb-16 sm:pt-20 sm:pb-24">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-center">
+              {/* Left Editorial Copy */}
+              <div className="lg:col-span-6 space-y-7 animate-fadeSlideUp">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/90 dark:bg-white/[0.04] border border-zinc-200/90 dark:border-white/[0.09] text-xs font-medium text-zinc-700 dark:text-zinc-300 shadow-sm">
+                  <span className="w-1.5 h-1.5 rounded-full bg-brand-500" />
+                  <span>Gemini Speech Recognition + Acoustic Alignment</span>
+                </div>
 
-          <p className="mt-6 text-base sm:text-xl text-slate-600 dark:text-slate-300 max-w-2xl mx-auto leading-relaxed">
-            The all-in-one platform fusing authentic video listening, real-time typing speed, active vocabulary retention, and AI tutoring into a unified learning experience.
-          </p>
+                <h1 className="text-4xl sm:text-5xl xl:text-[56px] font-bold tracking-tight leading-[1.06] text-zinc-950 dark:text-white">
+                  Train your ears.{' '}
+                  <span className="editorial-serif italic font-normal text-brand-600 dark:text-brand-400 text-[1.06em]">
+                    Find your rhythm.
+                  </span>{' '}
+                  Master English.
+                </h1>
 
-          <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
-            <Link
-              to="/dashboard"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-bold text-base shadow-xl shadow-brand-600/30 transition-all hover:scale-105"
-            >
-              <Play className="w-5 h-5 fill-white" />
-              Start Free Practice
-            </Link>
-            <Link
-              to="/practice/video"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-white dark:bg-surface-cardDark hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-900 dark:text-white font-semibold text-base border border-slate-200 dark:border-slate-700 transition-all shadow-sm"
-            >
-              <Keyboard className="w-5 h-5 text-brand-500" />
-              Preview Video Typing Engine
-            </Link>
-          </div>
+                <p className="text-base sm:text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-xl">
+                  Turn real conversations into focused listening and typing practice. Every dialogue segment aligns cleanly to real speech boundaries so you type exactly what you hear.
+                </p>
 
-          {/* Social proof / Highlights */}
-          <div className="mt-12 flex flex-wrap justify-center items-center gap-6 sm:gap-10 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-500" />
-              <span>Full-Stack Architecture</span>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
+                  <Link
+                    to="/practice/video"
+                    className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold shadow-sm hover:shadow-accent-glow transition-all"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>Start Practising</span>
+                  </Link>
+
+                  <a
+                    href="#modes"
+                    className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl border border-zinc-300 dark:border-white/[0.12] bg-white dark:bg-white/[0.03] hover:bg-zinc-50 dark:hover:bg-white/[0.07] text-zinc-900 dark:text-zinc-100 text-sm font-semibold transition-all"
+                  >
+                    <span>Explore Modes</span>
+                    <ChevronRight className="w-4 h-4 text-zinc-400" />
+                  </a>
+                </div>
+
+                <div className="pt-2 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    Optional capitalization & punctuation
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    Click-to-seek phrase timeline
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    Upload MP4, WebM, or YouTube links
+                  </span>
+                </div>
+              </div>
+
+              {/* Right Interactive Acoustic Practice Preview */}
+              <div className="lg:col-span-6">
+                <div className="rounded-2xl bg-white dark:bg-surface-cardDark border border-zinc-200/90 dark:border-white/[0.09] shadow-studio dark:shadow-studio-dark overflow-hidden">
+                  {/* Window Chrome */}
+                  <div className="px-4 py-3 border-b border-zinc-200/80 dark:border-white/[0.07] bg-zinc-50/80 dark:bg-white/[0.02] flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-zinc-300 dark:bg-white/15" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-zinc-300 dark:bg-white/15" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-zinc-300 dark:bg-white/15" />
+                      <span className="ml-2 text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
+                        studio / active-segment
+                      </span>
+                    </div>
+
+                    {/* Interactive Mode Switcher inside preview */}
+                    <div className="inline-flex p-0.5 rounded-lg bg-zinc-200/70 dark:bg-white/[0.05] text-[11px] font-medium">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewMode('smart-sentence')}
+                        className={`px-2.5 py-1 rounded-md transition-all ${
+                          previewMode === 'smart-sentence'
+                            ? 'bg-white dark:bg-surface-elevatedDark text-zinc-950 dark:text-white shadow-sm'
+                            : 'text-zinc-500 dark:text-zinc-400'
+                        }`}
+                      >
+                        Smart Sentence
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewMode('continuous')}
+                        className={`px-2.5 py-1 rounded-md transition-all ${
+                          previewMode === 'continuous'
+                            ? 'bg-white dark:bg-surface-elevatedDark text-zinc-950 dark:text-white shadow-sm'
+                            : 'text-zinc-500 dark:text-zinc-400'
+                        }`}
+                      >
+                        Continuous
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Studio Preview Body */}
+                  <div className="p-5 sm:p-6 space-y-5">
+                    {/* Audio Acoustic Bar */}
+                    <div className="rounded-xl bg-zinc-950 text-white p-4 border border-white/[0.08] space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewPlaying((p) => !p)}
+                            aria-label={previewPlaying ? 'Pause soundwave preview' : 'Play soundwave preview'}
+                            className="w-9 h-9 rounded-lg bg-brand-600 hover:bg-brand-500 text-white flex items-center justify-center shrink-0 transition-colors"
+                          >
+                            {previewPlaying ? (
+                              <Pause className="w-4 h-4 fill-current" />
+                            ) : (
+                              <Play className="w-4 h-4 fill-current ml-0.5" />
+                            )}
+                          </button>
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold truncate">
+                              {previewMode === 'smart-sentence'
+                                ? 'Segment #01 · Acoustic Boundary Isolated'
+                                : 'Range #01–03 · Continuous Listening Flow'}
+                            </p>
+                            <p className="text-[11px] font-mono text-zinc-400 tabular-nums mt-0.5">
+                              {previewMode === 'smart-sentence' ? '00:08.10 — 00:11.65' : '00:08.10 — 00:22.40'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <AudioWaveform active={previewPlaying} bars={14} className="h-7 shrink-0" />
+                      </div>
+
+                      {/* Acoustic Progress Track */}
+                      <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden flex items-center">
+                        <div
+                          className={`h-full rounded-full bg-gradient-to-r from-brand-500 to-brand-400 transition-all duration-300 ${
+                            previewMode === 'smart-sentence' ? 'w-2/5' : 'w-4/5'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Timeline Slice Preview */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
+                        <span>Audio Clip Timeline</span>
+                        <span>Hidden until typed</span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="p-3 rounded-xl border border-brand-500/40 bg-brand-500/[0.06] flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-mono font-semibold text-brand-700 dark:text-brand-300 tabular-nums">
+                              00:08 – 00:11
+                            </div>
+                            <div className="text-[11px] text-zinc-600 dark:text-zinc-300 mt-0.5">
+                              Listening active
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-brand-600 text-white">
+                            Clip #1
+                          </span>
+                        </div>
+
+                        <div
+                          className={`p-3 rounded-xl border transition-colors flex items-center justify-between gap-2 ${
+                            previewMode === 'continuous'
+                              ? 'border-brand-500/40 bg-brand-500/[0.06]'
+                              : 'border-zinc-200 dark:border-white/[0.08] bg-zinc-50/70 dark:bg-white/[0.02]'
+                          }`}
+                        >
+                          <div>
+                            <div className="text-xs font-mono font-medium text-zinc-700 dark:text-zinc-300 tabular-nums">
+                              00:11 – 00:15
+                            </div>
+                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                              {previewMode === 'continuous' ? 'Included in range' : 'Up next'}
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-mono text-zinc-400">Clip #2</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Dictation Flexibility Preview */}
+                    <div className="p-4 rounded-xl border border-zinc-200/80 dark:border-white/[0.08] bg-zinc-50/80 dark:bg-surface-dark space-y-2.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
+                          Flexible Dictation Check
+                        </span>
+                        <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                          100% Match
+                        </span>
+                      </div>
+
+                      <div className="font-mono text-sm text-zinc-900 dark:text-zinc-100">
+                        hey how are you doing today
+                        <span className="inline-block w-0.5 h-4 bg-brand-500 align-middle ml-0.5 animate-pulse" />
+                      </div>
+
+                      <div className="pt-2 border-t border-zinc-200/70 dark:border-white/[0.06] flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
+                        <span>Target preserves: &ldquo;Hey! How are you doing today?&rdquo;</span>
+                        <span className="font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
+                          64 WPM
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <Zap className="w-4 h-4 text-brand-500" />
-              <span>Sub-Millisecond Typing Engine</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Globe className="w-4 h-4 text-cyan-500" />
-              <span>Global English Accents</span>
-            </div>
           </div>
-        </div>
+        </section>
 
-        {/* Ambient background glow */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-brand-500/10 blur-[120px] rounded-full pointer-events-none" />
-      </section>
-
-      {/* Core Feature Matrix */}
-      <section className="py-16 bg-slate-50 dark:bg-surface-cardDark/50 border-y border-slate-200 dark:border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-12">
-            <span className="text-xs font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400">
-              Integrated Modules
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mt-1">
-              Engineered for Complete Fluency
+        {/* Architecture & Listening Pipeline Section */}
+        <section id="workflow" className="py-16 sm:py-24 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="max-w-2xl space-y-3 mb-12">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand-600 dark:text-brand-400">
+              Adaptive Listening Architecture
+            </p>
+            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-zinc-950 dark:text-white">
+              Audio-first precision from raw video to clean phrase boundaries.
             </h2>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-              Why practice typing and English separately when you can achieve dual mastery in half the time?
+            <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed">
+              Subtitle timestamps often drift past spoken endings. VocaLearn pairs speech recognition with acoustic pause analysis so every practice clip finishes cleanly on the final word.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="p-6 rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow">
-              <div className="p-3 rounded-xl bg-brand-50 dark:bg-brand-950 text-brand-600 dark:text-brand-400 w-fit mb-4">
-                <Video className="w-6 h-6" />
-              </div>
-              <h3 className="font-bold text-lg text-slate-900 dark:text-white">
-                Video-Based Typing Practice
-              </h3>
-              <p className="mt-2 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                Watch native speakers, listen to sentence cadence, and transcribe subtitles in real-time with instant character-by-character feedback.
-              </p>
-            </div>
-
-            <div className="p-6 rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow">
-              <div className="p-3 rounded-xl bg-cyan-50 dark:bg-cyan-950 text-cyan-600 dark:text-cyan-400 w-fit mb-4">
-                <Headphones className="w-6 h-6" />
-              </div>
-              <h3 className="font-bold text-lg text-slate-900 dark:text-white">
-                Listening Comprehension
-              </h3>
-              <p className="mt-2 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                Develop a razor-sharp ear for varied accents, workplace dialogues, and casual idioms through interactive audio quizzes.
-              </p>
-            </div>
-
-            <div className="p-6 rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow">
-              <div className="p-3 rounded-xl bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400 w-fit mb-4">
-                <BookOpen className="w-6 h-6" />
-              </div>
-              <h3 className="font-bold text-lg text-slate-900 dark:text-white">
-                Vocabulary Builder
-              </h3>
-              <p className="mt-2 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                Retain vocabulary permanently with spaced repetition flashcards, contextual definitions, synonyms, and pronunciation guides.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Target Audience Section */}
-      <section className="py-16">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-12">
-            <span className="text-xs font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400">
-              Built for Growth
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mt-1">
-              Who is VocaLearn For?
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {[
               {
-                title: 'Students & College Placements',
-                desc: 'Prepare for campus interviews, corporate typing tests, and English fluency exams.',
+                step: '01',
+                title: 'Extract & Inspect Audio',
+                body: 'FFmpeg extracts clean waveform stems from local uploads and detects natural silence gaps across rapid spoken dialogue.',
+                icon: Volume2,
               },
               {
-                title: 'Working Professionals',
-                desc: 'Accelerate written email communication and master native listening comprehension.',
+                step: '02',
+                title: 'Align Phrase Boundaries',
+                body: 'Gemini transcripts are matched against real speech pauses—splitting multi-phrase sentences only at true acoustic boundaries.',
+                icon: SlidersHorizontal,
               },
               {
-                title: 'Language Beginners',
-                desc: 'Overcome language hesitation with guided, step-by-step interactive exercises.',
+                step: '03',
+                title: 'Type Without Friction',
+                body: 'Strict word and spelling accuracy without penalizing skipped punctuation or uppercase shifts, preserving the original transcript after submission.',
+                icon: Sparkles,
               },
-              {
-                title: 'Typing Enthusiasts',
-                desc: 'Elevate beyond random word tests by typing authentic, meaningful conversational English.',
-              },
-              {
-                title: 'ESL Learners',
-                desc: 'Bridge the gap between textbook grammar and natural spoken English cadence.',
-              },
-              {
-                title: 'Competitive Coders & Writers',
-                desc: 'Achieve 80+ WPM typing speed with high accuracy and reduced finger fatigue.',
-              },
-            ].map((audience, idx) => (
-              <div
-                key={idx}
-                className="p-5 rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-slate-800 shadow-sm"
-              >
-                <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white text-sm">
-                  <Check className="w-4 h-4 text-emerald-500" />
-                  <span>{audience.title}</span>
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <div
+                  key={item.step}
+                  className="p-6 rounded-2xl bg-white dark:bg-surface-cardDark border border-zinc-200/80 dark:border-white/[0.08] shadow-studio dark:shadow-studio-dark space-y-4 transition-colors hover:border-zinc-300 dark:hover:border-white/[0.15]"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-semibold text-zinc-400 dark:text-zinc-500">
+                      STEP {item.step}
+                    </span>
+                    <div className="p-2 rounded-lg bg-brand-500/10 text-brand-600 dark:text-brand-400">
+                      <Icon className="w-4 h-4" />
+                    </div>
+                  </div>
+                  <h3 className="text-lg font-bold tracking-tight text-zinc-950 dark:text-white">
+                    {item.title}
+                  </h3>
+                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    {item.body}
+                  </p>
                 </div>
-                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  {audience.desc}
-                </p>
-              </div>
-            ))}
+              );
+            })}
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* Pricing Teaser */}
-      <section className="py-16 bg-slate-50 dark:bg-surface-cardDark/50 border-t border-slate-200 dark:border-slate-800">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-          <span className="text-xs font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400">
-            Freemium SaaS Model
-          </span>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mt-1">
-            Free to Learn. Powerful to Scale.
-          </h2>
-          <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-            Enjoy full access to foundational exercises with no credit card required.
-          </p>
-
-          <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-6 text-left">
-            <div className="p-6 rounded-2xl bg-white dark:bg-surface-cardDark border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
-              <h3 className="font-bold text-lg text-slate-900 dark:text-white">Free Starter Plan</h3>
-              <p className="text-xs text-slate-500">Perfect for daily casual learners</p>
-              <div className="text-2xl font-extrabold text-slate-900 dark:text-white font-mono">$0</div>
-              <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-                <li className="flex items-center gap-2">✓ Daily video typing practice</li>
-                <li className="flex items-center gap-2">✓ Core listening tests</li>
-                <li className="flex items-center gap-2">✓ Basic vocabulary flashcards</li>
-                <li className="flex items-center gap-2">✓ Daily challenges & streaks</li>
-              </ul>
+        {/* Practice Modes Showcase */}
+        <section
+          id="modes"
+          className="py-16 sm:py-24 border-y border-zinc-200/80 dark:border-white/[0.07] bg-zinc-50/70 dark:bg-surface-dark/60"
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
+              <div className="max-w-xl space-y-3">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand-600 dark:text-brand-400">
+                  Focused Practice Modes
+                </p>
+                <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-zinc-950 dark:text-white">
+                  Built for both isolated ear training and continuous flow.
+                </h2>
+              </div>
               <Link
-                to="/dashboard"
-                className="w-full inline-flex items-center justify-center py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 font-semibold text-xs text-slate-800 dark:text-white transition-colors"
+                to="/practice/video"
+                className="inline-flex items-center gap-2 text-xs font-semibold text-brand-600 dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300"
               >
-                Launch Free Dashboard
+                <span>Open Video Practice Studio</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
 
-            <div className="p-6 rounded-2xl bg-gradient-to-b from-brand-900 to-indigo-950 text-white border border-brand-700 shadow-md space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="font-bold text-lg">Pro Mastery</h3>
-                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-brand-500 text-white">
-                  Coming Soon
-                </span>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* Primary Card: Smart Sentence */}
+              <div className="lg:col-span-7 p-7 rounded-2xl bg-white dark:bg-surface-cardDark border border-zinc-200/90 dark:border-white/[0.09] shadow-studio dark:shadow-studio-dark flex flex-col justify-between space-y-6">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-brand-700 dark:text-brand-300 bg-brand-500/10 px-3 py-1 rounded-full border border-brand-500/20">
+                      Smart Sentence Mode · Default
+                    </span>
+                    <Clock className="w-4 h-4 text-zinc-400" />
+                  </div>
+                  <h3 className="text-2xl font-bold tracking-tight text-zinc-950 dark:text-white">
+                    Click any timestamp. Hear the complete spoken phrase.
+                  </h3>
+                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Every phrase stays hidden until you type it, with single-click timeline seeking, speed controls (0.75x–1.5x), replay hotkey feedback, and `Check Timing` indicators when acoustic alignment detects tight boundaries.
+                  </p>
+                </div>
+
+                <div className="pt-4 border-t border-zinc-200/70 dark:border-white/[0.06] grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs">
+                  <div>
+                    <div className="font-mono font-semibold text-zinc-950 dark:text-white">Auto-Pause</div>
+                    <div className="text-zinc-500 dark:text-zinc-400 mt-0.5">Stops at phrase end</div>
+                  </div>
+                  <div>
+                    <div className="font-mono font-semibold text-zinc-950 dark:text-white">Word Diff</div>
+                    <div className="text-zinc-500 dark:text-zinc-400 mt-0.5">Missed & extra words</div>
+                  </div>
+                  <div>
+                    <div className="font-mono font-semibold text-zinc-950 dark:text-white">0.75x – 1.5x</div>
+                    <div className="text-zinc-500 dark:text-zinc-400 mt-0.5">Adaptive speed control</div>
+                  </div>
+                </div>
               </div>
-              <p className="text-xs text-slate-300">For ambitious professionals & test-takers</p>
-              <div className="text-2xl font-extrabold font-mono">$9<span className="text-xs font-normal text-slate-300">/month</span></div>
-              <ul className="space-y-2 text-xs text-slate-300">
-                <li className="flex items-center gap-2">✓ Unlimited video typing lessons</li>
-                <li className="flex items-center gap-2">✓ Advanced AI English tutor assistance</li>
-                <li className="flex items-center gap-2">✓ Deep analytics & error frequency heatmaps</li>
-                <li className="flex items-center gap-2">✓ Acoustic speech & pronunciation grading</li>
-              </ul>
-              <button
-                disabled
-                className="w-full py-2.5 rounded-xl bg-white/20 text-white font-semibold text-xs opacity-75 cursor-not-allowed"
-              >
-                Planned for Phase 12
-              </button>
+
+              {/* Right Column: Continuous Listening + Future Custom Practice */}
+              <div className="lg:col-span-5 flex flex-col gap-6">
+                <div className="flex-1 p-6 rounded-2xl bg-white dark:bg-surface-cardDark border border-zinc-200/90 dark:border-white/[0.09] shadow-studio dark:shadow-studio-dark space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
+                      Continuous Listening Mode
+                    </span>
+                    <Layers className="w-4 h-4 text-brand-500" />
+                  </div>
+                  <h3 className="text-lg font-bold text-zinc-950 dark:text-white">
+                    Practice uninterrupted multi-phrase dialogue ranges
+                  </h3>
+                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Select any start and end phrase on the timeline to hear unbroken conversation flow before typing the entire passage at once.
+                  </p>
+                </div>
+
+                <div className="p-6 rounded-2xl bg-white/60 dark:bg-white/[0.02] border border-dashed border-zinc-300 dark:border-white/[0.12] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
+                      Custom Practice
+                    </span>
+                    <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-white/[0.08] text-zinc-600 dark:text-zinc-300">
+                      Architecture Ready
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Mode-agnostic `PlaybackRange` timeline primitives already support arbitrary start/end custom ranges without rebuilding the engine.
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* Footer */}
-      <footer className="mt-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-surface-darker py-8 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <div>
-            © {new Date().getFullYear()} VocaLearn SaaS. All rights reserved. "Learn English. Listen Better. Type Faster."
+        {/* Precision Metrics Showcase */}
+        <section id="precision" className="py-16 sm:py-24 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+            <div className="lg:col-span-5 space-y-4">
+              <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-brand-600 dark:text-brand-400">
+                <BarChart3 className="w-4 h-4" />
+                <span>Real Diagnostic Feedback</span>
+              </div>
+              <h2 className="text-3xl font-bold tracking-tight text-zinc-950 dark:text-white">
+                Honest metrics recorded from your real sessions.
+              </h2>
+              <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                Every completed Smart Sentence or Continuous range records deterministic Gross WPM, Net WPM, word-level diffs, practice duration, and XP locally—building your real performance trend over time.
+              </p>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => openAuth('signup')}
+                  className="inline-flex items-center gap-2 text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline"
+                >
+                  Set your daily listening goal
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+              {[
+                { label: 'Speed', metric: 'Gross / Net WPM', detail: '5-char standard word math' },
+                { label: 'Tolerance', metric: 'Case & Punct.', detail: 'Normalized comparison only' },
+                { label: 'Diff Engine', metric: 'LCS Word Align', detail: 'Flags missed & extra words' },
+                { label: 'Storage', metric: 'Local History', detail: 'Zero invented analytics' },
+              ].map((card) => (
+                <div
+                  key={card.label}
+                  className="p-4 rounded-2xl bg-white dark:bg-surface-cardDark border border-zinc-200/80 dark:border-white/[0.08] space-y-2"
+                >
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    {card.label}
+                  </div>
+                  <div className="text-sm font-bold text-zinc-950 dark:text-white font-mono">
+                    {card.metric}
+                  </div>
+                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug">
+                    {card.detail}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
-          <div className="flex items-center gap-4">
-            <Link to="/features" className="hover:text-slate-800 dark:hover:text-slate-200">
-              Features
+        </section>
+
+        {/* Closing Studio CTA */}
+        <section className="pb-20 px-4 sm:px-6 lg:px-8 max-w-5xl mx-auto">
+          <div className="rounded-3xl bg-zinc-950 dark:bg-surface-cardDark border border-zinc-800 dark:border-white/[0.1] p-8 sm:p-12 text-center space-y-6 relative overflow-hidden">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 -top-24 h-48 bg-gradient-to-b from-brand-600/20 to-transparent blur-2xl"
+            />
+            <div className="relative z-10 space-y-3 max-w-2xl mx-auto">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand-400">
+                VocaLearn Studio
+              </p>
+              <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
+                Learn English. Listen Better.{' '}
+                <span className="editorial-serif italic font-normal text-brand-400">
+                  Type Faster.
+                </span>
+              </h2>
+              <p className="text-sm text-zinc-400 max-w-lg mx-auto leading-relaxed">
+                Open a curated movie scene, upload your own video clip, or start with a 30-second dialogue segment right now.
+              </p>
+            </div>
+            <div className="relative z-10 flex flex-col sm:flex-row items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('/practice/video')}
+                className="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-sm font-semibold shadow-sm transition-all"
+              >
+                <Video className="w-4 h-4" />
+                <span>Start Video Practice</span>
+              </button>
+              <Link
+                to="/dashboard"
+                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl border border-white/15 text-zinc-200 hover:bg-white/[0.06] text-sm font-semibold transition-colors"
+              >
+                <span>View Dashboard</span>
+              </Link>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Public Footer */}
+      <footer className="border-t border-zinc-200/80 dark:border-white/[0.07] py-7 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500 dark:text-zinc-400">
+          <div className="flex items-center gap-3">
+            <VocaLearnLogo size="sm" />
+            <span className="text-zinc-300 dark:text-white/15">|</span>
+            <span>Learn English. Listen Better. Type Faster.</span>
+          </div>
+          <div className="flex items-center gap-5">
+            <Link to="/practice/video" className="hover:text-zinc-900 dark:hover:text-white">
+              Video Studio
             </Link>
-            <Link to="/pricing" className="hover:text-slate-800 dark:hover:text-slate-200">
-              Pricing
+            <Link to="/dashboard" className="hover:text-zinc-900 dark:hover:text-white">
+              Dashboard
             </Link>
-            <Link to="/dashboard" className="hover:text-slate-800 dark:hover:text-slate-200 font-semibold text-brand-600">
-              App Dashboard →
+            <Link to="/analytics" className="hover:text-zinc-900 dark:hover:text-white">
+              Analytics
             </Link>
           </div>
         </div>
       </footer>
+
+      <AuthModal
+        isOpen={authModalOpen}
+        initialMode={authMode}
+        onClose={() => setAuthModalOpen(false)}
+        onSuccess={() => navigate('/dashboard')}
+      />
     </div>
   );
 };

@@ -1,6 +1,6 @@
 /**
  * VocaLearn — PracticeControls Component
- * Quick navigation and session control buttons with keyboard shortcut badges.
+ * Compact transport bar with Replay, Prev, Pause/Resume, Next, and Reset controls.
  */
 
 import React from 'react';
@@ -32,73 +32,68 @@ export const PracticeControls: React.FC<PracticeControlsProps> = ({
   const isCompleted = sessionStatus === 'completed';
 
   return (
-    <div className="bg-white dark:bg-surface-cardDark rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-      <div className="flex items-center gap-2 flex-wrap">
-        {/* Replay Sentence */}
+    <div className="bg-white dark:bg-[#121218] rounded-xl px-3 py-2 border border-zinc-200/85 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
         <button
           onClick={onReplay}
           type="button"
-          className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-50 hover:bg-zinc-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.08] text-zinc-800 dark:text-zinc-200 border border-zinc-200/80 dark:border-white/[0.07] transition-colors"
           title="Replay this sentence (Ctrl+R)"
         >
-          <RotateCcw className="w-4 h-4 text-brand-500" />
+          <RotateCcw className="w-3.5 h-3.5 text-brand-500" />
           <span>Replay</span>
-          <kbd className="hidden md:inline-block px-1.5 py-0.5 text-[10px] rounded bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400">
+          <kbd className="hidden md:inline-block px-1 py-0.5 text-[10px] font-mono rounded bg-white dark:bg-white/[0.06] text-zinc-500 dark:text-zinc-400 border border-zinc-200/70 dark:border-white/[0.08]">
             Ctrl+R
           </kbd>
         </button>
 
-        {/* Previous Sentence */}
         <button
           onClick={onPrevious}
           disabled={!canGoPrevious}
           type="button"
-          className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          title="Previous sentence"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-50 hover:bg-zinc-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.08] text-zinc-800 dark:text-zinc-200 border border-zinc-200/80 dark:border-white/[0.07] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          title="Previous sentence (Ctrl+Left)"
         >
-          <SkipBack className="w-4 h-4" />
+          <SkipBack className="w-3.5 h-3.5" />
           <span>Prev</span>
         </button>
 
-        {/* Pause / Resume Practice */}
         <button
           onClick={onPauseResume}
           disabled={isCompleted || sessionStatus === 'idle'}
           type="button"
-          className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          title="Pause or resume practice timer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-50 hover:bg-zinc-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.08] text-zinc-800 dark:text-zinc-200 border border-zinc-200/80 dark:border-white/[0.07] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          title="Pause or resume practice timer (Ctrl+P)"
         >
           {isPaused ? (
             <>
-              <Play className="w-4 h-4 text-emerald-500" />
+              <Play className="w-3.5 h-3.5 text-emerald-500" />
               <span>Resume</span>
             </>
           ) : (
             <>
-              <Pause className="w-4 h-4 text-amber-500" />
+              <Pause className="w-3.5 h-3.5 text-amber-500" />
               <span>Pause</span>
             </>
           )}
         </button>
 
-        {/* Next Sentence */}
         <button
           onClick={onNext}
           disabled={!canGoNext}
           type="button"
-          className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          title="Next sentence"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-50 hover:bg-zinc-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.08] text-zinc-800 dark:text-zinc-200 border border-zinc-200/80 dark:border-white/[0.07] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          title="Next sentence (Ctrl+Right)"
         >
           <span>Next</span>
-          <SkipForward className="w-4 h-4" />
+          <SkipForward className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      {/* Reset Current Sentence */}
       <button
         onClick={onReset}
         type="button"
-        className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/[0.06] transition-colors"
         title="Reset input for current sentence"
       >
         <RefreshCw className="w-3.5 h-3.5" />
@@ -107,4 +102,3 @@ export const PracticeControls: React.FC<PracticeControlsProps> = ({
     </div>
   );
 };
-

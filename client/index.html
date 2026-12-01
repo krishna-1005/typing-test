@@ -1,16 +1,19 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="scroll-smooth">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>VocaLearn — Learn English. Listen Better. Type Faster.</title>
-    <meta name="description" content="AI-powered English learning and typing practice platform combining video transcription, typing speed, vocabulary development and comprehension." />
-    <!-- Theme Persistence Script (prevents Flash of Unstyled Content on reload) -->
+    <meta
+      name="description"
+      content="Train your ears, find your rhythm, and master English with real video dialogue, Gemini speech alignment, Smart Sentence dictation, and typing speed analytics."
+    />
+    <!-- Prevent dark mode flash of unstyled content -->
     <script>
-      (function() {
+      (function () {
         try {
-          const theme = localStorage.getItem('vocalearn_theme');
+          var theme = localStorage.getItem('vocalearn_theme');
           if (theme === 'dark' || (!theme && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
             document.documentElement.classList.add('dark');
           } else {
@@ -19,12 +22,15 @@
         } catch (e) {}
       })();
     </script>
-    <!-- Google Fonts Inter & JetBrains Mono -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Typography: Instrument Serif (Editorial Display), Plus Jakarta Sans, Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
   </head>
-  <body class="bg-surface-light dark:bg-surface-darker text-slate-900 dark:text-slate-100 min-h-screen">
+  <body class="bg-surface-light dark:bg-surface-darker text-zinc-900 dark:text-zinc-100 min-h-screen antialiased selection:bg-brand-500/20 selection:text-brand-700 dark:selection:text-brand-200">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

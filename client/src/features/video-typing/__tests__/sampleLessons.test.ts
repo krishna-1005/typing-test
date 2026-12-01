@@ -1,35 +1,51 @@
 import { describe, it, expect } from 'vitest';
 import { sampleLessons, getLessonById, getAllLessons } from '../data/sampleLessons';
+import {
+  RECENT_MOVIES_DISCOVERY,
+  recentMoviesLessons,
+} from '../data/recentMoviesLessons';
+import {
+  POPULAR_TV_SHOWS_DISCOVERY,
+  tvShowsLessons,
+} from '../data/tvShowsLessons';
 
-describe('Sample Lessons Data Suite', () => {
-  it('should provide curated practice lessons including QA sample', () => {
-    expect(sampleLessons).toHaveLength(4);
-    expect(getAllLessons()).toHaveLength(4);
+const REMOVED_LEGACY_IDS = [
+  'lesson-mind-your-manners',
+  'lesson-nina-paley-cinema',
+  'lesson-speech-stage-fright',
+  'lesson-eleanor-roosevelt-human-rights',
+];
+
+describe('Modern Default Video Library Suite', () => {
+  it('must not contain any of the four removed legacy archival lessons', () => {
+    const all = getAllLessons();
+    expect(all).toEqual(sampleLessons);
+
+    for (const legacyId of REMOVED_LEGACY_IDS) {
+      expect(getLessonById(legacyId)).toBeUndefined();
+      expect(all.some((l) => l.id === legacyId)).toBe(false);
+    }
   });
 
-  it('should contain beginner, intermediate, and advanced lessons', () => {
-    const difficulties = sampleLessons.map((l) => l.difficulty);
-    expect(difficulties).toContain('beginner');
-    expect(difficulties).toContain('intermediate');
-    expect(difficulties).toContain('advanced');
+  it('provides 2022–2026 discovery catalogs for Recent Movies and Popular TV Shows with authorized links', () => {
+    expect(RECENT_MOVIES_DISCOVERY.length).toBeGreaterThanOrEqual(4);
+    expect(POPULAR_TV_SHOWS_DISCOVERY.length).toBeGreaterThanOrEqual(4);
+
+    for (const item of [...RECENT_MOVIES_DISCOVERY, ...POPULAR_TV_SHOWS_DISCOVERY]) {
+      expect(item.releaseYear).toBeGreaterThanOrEqual(2022);
+      expect(item.releaseYear).toBeLessThanOrEqual(2026);
+      expect(item.authorizedSourceUrl).toMatch(/^https:\/\//);
+      expect(item.licenseStatusLabel).toBeTruthy();
+    }
   });
 
-  it('should find lesson by ID correctly', () => {
-    const lesson = getLessonById('lesson-sintel-dialogue');
-    expect(lesson).toBeDefined();
-    expect(lesson?.title).toContain('Sintel');
-
-    const notFound = getLessonById('non-existent-lesson-id');
-    expect(notFound).toBeUndefined();
-  });
-
-  it('each lesson must have valid video source and non-empty segments', () => {
-    for (const lesson of sampleLessons) {
-      expect(lesson.id).toBeTruthy();
-      expect(lesson.title).toBeTruthy();
-      expect(lesson.description).toBeTruthy();
-      expect(lesson.videoUrl).toMatch(/\.mp4$/);
-      expect(lesson.durationMs).toBeGreaterThan(0);
+  it('validates any bundled recentMoviesLessons or tvShowsLessons strictly for licensing and spoken segments', () => {
+    for (const lesson of [...recentMoviesLessons, ...tvShowsLessons]) {
+      expect(['recent-movies', 'tv-shows']).toContain(lesson.category);
+      expect(lesson.license).toBeTruthy();
+      expect(lesson.videoUrl).toMatch(/\.(mp4|webm)(\?.*)?$/i);
+      expect(lesson.durationMs).toBeGreaterThanOrEqual(60000);
+      expect(lesson.durationMs).toBeLessThanOrEqual(180000);
       expect(lesson.segments.length).toBeGreaterThanOrEqual(3);
 
       let lastStart = -1;
@@ -42,16 +58,6 @@ describe('Sample Lessons Data Suite', () => {
         expect(seg.startMs).toBeGreaterThanOrEqual(lastStart);
         lastStart = seg.startMs;
       });
-    }
-  });
-
-  it('each lesson must have valid clip boundaries and estimated practice time', () => {
-    for (const lesson of sampleLessons) {
-      if (lesson.clipStartMs !== undefined && lesson.clipEndMs !== undefined) {
-        expect(lesson.clipEndMs).toBeGreaterThan(lesson.clipStartMs);
-        expect(lesson.clipEndMs - lesson.clipStartMs).toBeGreaterThanOrEqual(15000);
-      }
-      expect(lesson.estimatedMinutes).toBeGreaterThanOrEqual(1);
     }
   });
 });

@@ -14,24 +14,28 @@ export const Badge: React.FC<BadgeProps> = ({
   className = '',
 }) => {
   const variantStyles = {
-    brand: 'bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300 border border-brand-200 dark:border-brand-800/50',
-    success: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50',
-    warning: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50',
-    info: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800/50',
-    neutral: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700',
+    brand:
+      'bg-brand-500/10 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 border border-brand-500/20 dark:border-brand-400/20',
+    success:
+      'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 border border-emerald-500/20',
+    warning:
+      'bg-amber-500/10 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300 border border-amber-500/20',
+    info:
+      'bg-sky-500/10 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300 border border-sky-500/20',
+    neutral:
+      'bg-zinc-100 text-zinc-700 dark:bg-white/[0.06] dark:text-zinc-300 border border-zinc-200/80 dark:border-white/[0.08]',
   };
 
   const sizeStyles = {
-    sm: 'text-xs px-2 py-0.5 font-medium rounded-full',
-    md: 'text-xs px-2.5 py-1 font-semibold rounded-lg',
+    sm: 'text-[11px] px-2.5 py-0.5 font-medium rounded-full tracking-wide',
+    md: 'text-xs px-2.5 py-1 font-medium rounded-lg',
   };
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 transition-colors ${variantStyles[variant]} ${sizeStyles[size]} ${className}`}
+      className={`inline-flex items-center gap-1.5 transition-colors duration-150 ${variantStyles[variant]} ${sizeStyles[size]} ${className}`}
     >
       {children}
     </span>
   );
 };
-

@@ -25,23 +25,177 @@ export const MIN_CALCULATION_SECONDS = 1.0;
  * @param typed The string currently entered by the user.
  * @returns Array of EvaluatedCharacter with exact statuses ('correct', 'incorrect', 'cursor', 'pending').
  */
+const NON_ALNUM_SPACE_REGEX = /[^\p{L}\p{N}\s]/gu;
+const ALNUM_CHAR_REGEX = /[\p{L}\p{N}]/u;
+
+/**
+ * Normalizes text for flexible typing comparison:
+ * lowercase, removes punctuation/special characters, collapses whitespace, and trims.
+ * Never mutate stored transcripts with this value; use only for comparisons.
+ */
+export function normalizeTypingText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(NON_ALNUM_SPACE_REGEX, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export interface TypedCharacterFeedback {
+  char: string;
+  isMatch: boolean;
+  index: number;
+}
+
+/**
+ * Evaluates each character the user typed against the normalized target without
+ * revealing untyped target characters. Optional uppercase, punctuation, special
+ * characters, and extra/leading spaces are accepted as matches.
+ */
+export function evaluateTypedCharacters(
+  target: string,
+  typed: string
+): TypedCharacterFeedback[] {
+  const normTarget = normalizeTypingText(target);
+  let normIdx = 0;
+  let hasNormalizedContent = false;
+  let lastWasSpace = false;
+
+  return typed.split('').map((char, index) => {
+    if (ALNUM_CHAR_REGEX.test(char)) {
+      const expected = normTarget[normIdx];
+      const isMatch = expected !== undefined && char.toLowerCase() === expected;
+      normIdx++;
+      hasNormalizedContent = true;
+      lastWasSpace = false;
+      return { char, isMatch, index };
+    }
+
+    if (/\s/.test(char)) {
+      // Leading or repeated spaces are ignored in flexible comparison
+      if (!hasNormalizedContent || lastWasSpace) {
+        return { char, isMatch: true, index };
+      }
+      lastWasSpace = true;
+      if (normTarget[normIdx] === ' ') {
+        normIdx++;
+        return { char, isMatch: true, index };
+      }
+      // Extra space inside a word or after sentence end: keep optional if already past word boundary?
+      // Wait: typing a space in the middle of a word breaks word boundaries unless ignored or mismatched.
+      // Advancing normIdx only if target expects a space means an unwanted space mid-word causes subsequent letters to shift or can be flagged here:
+      return { char, isMatch: normIdx >= normTarget.length, index };
+    }
+
+    // Punctuation or special characters are optional and ignored in comparison
+    return { char, isMatch: true, index };
+  });
+}
+
+function getComparableKeystrokes(typed: string, totalKeystrokes: number): number {
+  const normTyped = normalizeTypingText(typed);
+  const ignoredCharCount = Math.max(0, typed.length - normTyped.length);
+  return Math.max(normTyped.length, totalKeystrokes - ignoredCharCount);
+}
+
+/**
+ * Extracts normalized characters from user input while preserving each character's original casing.
+ */
+function extractNormalizedCharsPreservingCase(text: string): string[] {
+  const chars: string[] = [];
+  let hasContent = false;
+  let pendingSpace = false;
+
+  for (const ch of text) {
+    if (ALNUM_CHAR_REGEX.test(ch)) {
+      if (hasContent && pendingSpace) {
+        chars.push(' ');
+      }
+      chars.push(ch);
+      hasContent = true;
+      pendingSpace = false;
+    } else if (/\s/.test(ch)) {
+      if (hasContent) {
+        pendingSpace = true;
+      }
+    }
+  }
+
+  return chars;
+}
+
 export function evaluateCharacters(target: string, typed: string): EvaluatedCharacter[] {
   const targetChars = target.split('');
-  const typedLength = typed.length;
+  const normTarget = normalizeTypingText(target);
+  const normTypedChars = extractNormalizedCharsPreservingCase(typed);
+
+  // Precompute whether any required normalized character exists at or after each target index
+  const hasRemainingNormalizedAfter = new Array<boolean>(targetChars.length).fill(false);
+  let seenAlnumFromRight = false;
+  for (let i = targetChars.length - 1; i >= 0; i--) {
+    hasRemainingNormalizedAfter[i] = seenAlnumFromRight;
+    if (ALNUM_CHAR_REGEX.test(targetChars[i])) {
+      seenAlnumFromRight = true;
+    }
+  }
+
+  let normIdx = 0;
+  let cursorPlaced = false;
+  let hasNormalizedTargetContent = false;
+  let lastTargetWasSpace = false;
 
   return targetChars.map((char, index) => {
-    if (index < typedLength) {
-      const typedChar = typed[index];
-      const isMatch = typedChar === char;
+    const isAlnum = ALNUM_CHAR_REGEX.test(char);
+    const isWordSeparatorSpace =
+      /\s/.test(char) &&
+      hasNormalizedTargetContent &&
+      !lastTargetWasSpace &&
+      hasRemainingNormalizedAfter[index];
+
+    if (isAlnum || isWordSeparatorSpace) {
+      hasNormalizedTargetContent = true;
+      lastTargetWasSpace = isWordSeparatorSpace;
+
+      if (normIdx < normTypedChars.length) {
+        const typedChar = normTypedChars[normIdx];
+        normIdx++;
+        const isMatch = typedChar.toLowerCase() === char.toLowerCase();
+        return {
+          char,
+          typedChar,
+          status: isMatch ? 'correct' : 'incorrect',
+          index,
+        };
+      }
+
+      if (!cursorPlaced) {
+        cursorPlaced = true;
+        return {
+          char,
+          status: 'cursor',
+          index,
+        };
+      }
+
       return {
         char,
-        typedChar,
-        status: isMatch ? 'correct' : 'incorrect',
+        status: 'pending',
         index,
       };
     }
 
-    if (index === typedLength) {
+    // Optional punctuation, special characters, or redundant whitespace in target
+    if (normIdx < normTypedChars.length || (!hasRemainingNormalizedAfter[index] && normIdx >= normTarget.length)) {
+      return {
+        char,
+        typedChar: char,
+        status: 'correct',
+        index,
+      };
+    }
+
+    if (!cursorPlaced) {
+      cursorPlaced = true;
       return {
         char,
         status: 'cursor',
@@ -67,22 +221,25 @@ export function calculateKeystrokeStats(
   rawErrors: number,
   totalKeystrokes: number
 ): KeystrokeStats {
+  const normTarget = normalizeTypingText(target);
+  const normTyped = normalizeTypingText(typed);
+
   let correctCharacters = 0;
   let unresolvedErrors = 0;
 
-  const compareLength = Math.min(target.length, typed.length);
+  const compareLength = Math.min(normTarget.length, normTyped.length);
 
   for (let i = 0; i < compareLength; i++) {
-    if (typed[i] === target[i]) {
+    if (normTyped[i] === normTarget[i]) {
       correctCharacters++;
     } else {
       unresolvedErrors++;
     }
   }
 
-  // Any overflow characters typed beyond target length are also unresolved errors
-  if (typed.length > target.length) {
-    unresolvedErrors += typed.length - target.length;
+  // Any overflow characters typed beyond normalized target length are also unresolved errors
+  if (normTyped.length > normTarget.length) {
+    unresolvedErrors += normTyped.length - normTarget.length;
   }
 
   // Corrected errors = errors that were once made (rawErrors) but are no longer active in typed string
@@ -220,14 +377,17 @@ export function isSentenceCompleted(
   typed: string,
   mode: PracticeMode = 'strict'
 ): boolean {
-  if (target.length === 0) return true;
+  const normTarget = normalizeTypingText(target);
+  const normTyped = normalizeTypingText(typed);
+
+  if (normTarget.length === 0) return true;
 
   if (mode === 'strict') {
-    return typed.length === target.length && typed === target;
+    return normTyped.length === normTarget.length && normTyped === normTarget;
   }
 
   // Relaxed Mode
-  return typed.length >= target.length;
+  return normTyped.length >= normTarget.length;
 }
 
 /**
@@ -250,12 +410,15 @@ export function computeTypingMetrics(params: {
     mode = 'strict',
   } = params;
 
+  const normTarget = normalizeTypingText(target);
+  const normTyped = normalizeTypingText(typed);
   const stats = calculateKeystrokeStats(target, typed, rawErrors, totalKeystrokes);
+  const comparableKeystrokes = getComparableKeystrokes(typed, stats.totalKeystrokes);
   const wpm = calculateGrossWpm(stats.totalKeystrokes, elapsedSeconds);
   const netWpm = calculateNetWpm(stats.totalKeystrokes, stats.unresolvedErrors, elapsedSeconds);
-  const accuracy = calculateAccuracy(stats.correctCharacters, stats.totalKeystrokes);
-  const rawAccuracy = calculateRawAccuracy(stats.totalKeystrokes, stats.rawErrors);
-  const completionPercentage = calculateCompletionPercentage(typed.length, target.length);
+  const accuracy = calculateAccuracy(stats.correctCharacters, comparableKeystrokes);
+  const rawAccuracy = calculateRawAccuracy(comparableKeystrokes, stats.rawErrors);
+  const completionPercentage = calculateCompletionPercentage(normTyped.length, normTarget.length);
   const isComplete = isSentenceCompleted(target, typed, mode);
 
   return {
@@ -296,6 +459,7 @@ export function aggregateSessionMetrics(results: SentenceSessionResult[]): Typin
   }
 
   let totalKeystrokes = 0;
+  let comparableKeystrokes = 0;
   let correctCharacters = 0;
   let rawErrors = 0;
   let unresolvedErrors = 0;
@@ -305,6 +469,7 @@ export function aggregateSessionMetrics(results: SentenceSessionResult[]): Typin
   for (const item of results) {
     const m = item.metrics;
     totalKeystrokes += m.totalKeystrokes;
+    comparableKeystrokes += getComparableKeystrokes(item.typedText, m.totalKeystrokes);
     correctCharacters += m.correctCharacters;
     rawErrors += m.rawErrors;
     unresolvedErrors += m.unresolvedErrors;
@@ -314,8 +479,8 @@ export function aggregateSessionMetrics(results: SentenceSessionResult[]): Typin
 
   const wpm = calculateGrossWpm(totalKeystrokes, totalElapsedSeconds);
   const netWpm = calculateNetWpm(totalKeystrokes, unresolvedErrors, totalElapsedSeconds);
-  const accuracy = calculateAccuracy(correctCharacters, totalKeystrokes);
-  const rawAccuracy = calculateRawAccuracy(totalKeystrokes, rawErrors);
+  const accuracy = calculateAccuracy(correctCharacters, comparableKeystrokes);
+  const rawAccuracy = calculateRawAccuracy(comparableKeystrokes, rawErrors);
 
   return {
     wpm,

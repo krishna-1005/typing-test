@@ -1,7 +1,7 @@
 /**
  * VocaLearn — Transcribe & Video Upload API Routes
- * Endpoints for video upload, audio extraction, Whisper speech-to-text,
- * video streaming with HTTP Range support, and file lifecycle management.
+ * Endpoints for video upload, FFmpeg audio extraction, real Speech-to-Text recognition,
+ * two-stage extraction/ASR progress, HTTP 206 video streaming, and file lifecycle cleanup.
  */
 
 import { Router, Request, Response, NextFunction } from 'express';
@@ -10,17 +10,15 @@ import path from 'path';
 import fs from 'fs';
 import { config } from '../config/env';
 import { audioExtractionService } from '../services/audioExtractionService';
-import { speechToTextService } from '../services/speechToTextService';
+import { speechToTextService, type SubtitleSegment } from '../services/speechToTextService';
 import { clipSegmentationService } from '../services/clipSegmentationService';
 
 const router = Router();
 
-// Ensure temporary upload directory exists
 if (!fs.existsSync(config.uploadTempDir)) {
   fs.mkdirSync(config.uploadTempDir, { recursive: true });
 }
 
-// Multer Storage Configuration
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => {
     cb(null, config.uploadTempDir);
@@ -40,7 +38,8 @@ const upload = multer({
   fileFilter: (_req, file, cb) => {
     const allowedExtensions = ['.mp4', '.webm', '.mkv', '.mov'];
     const ext = path.extname(file.originalname).toLowerCase();
-    const isMimeValid = file.mimetype.startsWith('video/') || file.mimetype === 'application/octet-stream';
+    const isMimeValid =
+      file.mimetype.startsWith('video/') || file.mimetype === 'application/octet-stream';
 
     if (allowedExtensions.includes(ext) || isMimeValid) {
       cb(null, true);
@@ -50,18 +49,192 @@ const upload = multer({
   },
 });
 
+function handleMulterUpload(req: Request, res: Response, next: NextFunction): void {
+  upload.single('video')(req, res, (err) => {
+    if (err) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({
+          success: false,
+          error: `FILE_TOO_LARGE: Video exceeds maximum upload limit of ${config.maxUploadSizeMb}MB.`,
+        });
+        return;
+      }
+      res.status(400).json({
+        success: false,
+        error: err.message || 'UPLOAD_ERROR: Failed to process video upload.',
+      });
+      return;
+    }
+    next();
+  });
+}
+
+function getVideoMimeType(filename: string): string {
+  const ext = path.extname(filename).toLowerCase();
+  switch (ext) {
+    case '.webm':
+      return 'video/webm';
+    case '.mov':
+      return 'video/quicktime';
+    case '.mkv':
+      return 'video/x-matroska';
+    default:
+      return 'video/mp4';
+  }
+}
+
+function parseClipRange(rawStart: unknown, rawEnd: unknown) {
+  const startSec = rawStart !== undefined ? parseFloat(String(rawStart)) : undefined;
+  const endSec = rawEnd !== undefined ? parseFloat(String(rawEnd)) : undefined;
+  if (
+    typeof startSec === 'number' &&
+    Number.isFinite(startSec) &&
+    typeof endSec === 'number' &&
+    Number.isFinite(endSec) &&
+    endSec > startSec
+  ) {
+    return { startSec: Math.max(0, startSec), endSec };
+  }
+  return undefined;
+}
+
+function cleanupFile(targetPath: string | null): void {
+  if (targetPath && fs.existsSync(targetPath)) {
+    try {
+      fs.unlinkSync(targetPath);
+    } catch {
+      // ignore cleanup failure
+    }
+  }
+}
+
+async function attachAcousticBoundaries(
+  mediaPath: string,
+  segments: SubtitleSegment[],
+  timelineOffsetMs: number
+): Promise<SubtitleSegment[]> {
+  try {
+    return await audioExtractionService.alignAndSplitSegments(
+      mediaPath,
+      segments,
+      timelineOffsetMs
+    );
+  } catch (err: unknown) {
+    console.warn('[Transcribe/Boundaries] Acoustic boundary alignment failed cleanly:', err);
+    return segments;
+  }
+}
+
+function sendTranscribeError(err: unknown, res: Response, next: NextFunction): void {
+  const message = err instanceof Error ? err.message : String(err);
+
+  if (message.includes('NO_AUDIO_STREAM')) {
+    res.status(422).json({
+      success: false,
+      code: 'NO_AUDIO_STREAM',
+      error:
+        'NO_AUDIO_STREAM: The uploaded video does not contain an audio track. Please upload a video with spoken English audio.',
+    });
+    return;
+  }
+
+  if (message.includes('SILENT_AUDIO_STREAM')) {
+    res.status(422).json({
+      success: false,
+      code: 'SILENT_AUDIO_STREAM',
+      error:
+        'SILENT_AUDIO_STREAM: The extracted audio track is silent and contains no audible speech.',
+    });
+    return;
+  }
+
+  if (message.includes('EMPTY_TRANSCRIPT')) {
+    res.status(422).json({
+      success: false,
+      code: 'EMPTY_TRANSCRIPT',
+      error: message,
+    });
+    return;
+  }
+
+  if (message.includes('AUDIO_TOO_LARGE')) {
+    res.status(413).json({
+      success: false,
+      code: 'AUDIO_TOO_LARGE',
+      error: message,
+    });
+    return;
+  }
+
+  if (message.includes('ASR_NOT_CONFIGURED')) {
+    res.status(503).json({
+      success: false,
+      code: 'ASR_NOT_CONFIGURED',
+      error: message,
+    });
+    return;
+  }
+
+  if (message.includes('GEMINI_ASR_TIMEOUT')) {
+    res.status(504).json({
+      success: false,
+      code: 'GEMINI_ASR_TIMEOUT',
+      error: message,
+    });
+    return;
+  }
+
+  if (message.includes('GEMINI_ASR_CANCELLED')) {
+    if (!res.headersSent) {
+      res.status(499).json({
+        success: false,
+        code: 'GEMINI_ASR_CANCELLED',
+        error: message,
+      });
+    }
+    return;
+  }
+
+  if (
+    message.includes('GEMINI_ASR_ERROR') ||
+    message.includes('OPENAI_WHISPER_ERROR') ||
+    message.includes('GROQ_WHISPER_ERROR') ||
+    message.includes('INVALID_TRANSCRIPT')
+  ) {
+    res.status(502).json({
+      success: false,
+      code: 'ASR_PROVIDER_ERROR',
+      error: message,
+    });
+    return;
+  }
+
+  next(err);
+}
+
 /**
  * GET /api/transcribe/status
- * Diagnostic endpoint reporting active ASR provider, FFmpeg status, and upload limits.
+ * Diagnostic endpoint reporting active ASR provider, configured credentials, and upload limits.
  */
-router.get('/status', async (_req: Request, res: Response) => {
+router.get('/status', (_req: Request, res: Response) => {
   const activeProvider = speechToTextService.getActiveProvider();
+  const isGeminiConfigured = Boolean(config.geminiApiKey && config.geminiApiKey.trim().length > 0);
+  const isOpenAiConfigured = Boolean(config.openaiApiKey && config.openaiApiKey.trim().length > 0);
+  const isGroqConfigured = Boolean(config.groqApiKey && config.groqApiKey.trim().length > 0);
+  const configured = activeProvider !== null;
+
   res.json({
     success: true,
     asr: {
-      activeProvider: activeProvider.name,
-      isOpenAiConfigured: Boolean(config.openaiApiKey),
-      isGroqConfigured: Boolean(config.groqApiKey),
+      configured,
+      activeProvider: activeProvider ? activeProvider.name : null,
+      model: activeProvider ? activeProvider.model : null,
+      isGeminiConfigured,
+      isOpenAiConfigured,
+      isGroqConfigured,
+      missingEnvVars: configured
+        ? []
+        : ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'GROQ_API_KEY'],
     },
     limits: {
       maxUploadSizeMb: config.maxUploadSizeMb,
@@ -71,32 +244,220 @@ router.get('/status', async (_req: Request, res: Response) => {
 });
 
 /**
- * POST /api/transcribe/upload
- * Multi-part upload handler: extracts audio, invokes Whisper ASR, and returns timestamped segments.
+ * POST /api/transcribe/extract
+ * Stage 1 of two-stage pipeline: uploads video, extracts original audio via FFmpeg,
+ * validates non-silent signal, and returns audioId so the UI can transition cleanly
+ * from Audio Extraction to Speech-to-Text only after extraction succeeds.
  */
 router.post(
-  '/upload',
-  (req: Request, res: Response, next: NextFunction) => {
-    upload.single('video')(req, res, (err) => {
-      if (err) {
-        if (err.code === 'LIMIT_FILE_SIZE') {
-          res.status(413).json({
-            success: false,
-            error: `FILE_TOO_LARGE: Video exceeds maximum upload limit of ${config.maxUploadSizeMb}MB.`,
-          });
-          return;
-        }
+  '/extract',
+  handleMulterUpload,
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    let extractedAudioPath: string | null = null;
+    const uploadedVideoPath = req.file?.path || null;
+
+    try {
+      if (!req.file) {
         res.status(400).json({
           success: false,
-          error: err.message || 'UPLOAD_ERROR: Failed to process video upload.',
+          error: 'MISSING_FILE: No video file was uploaded.',
         });
         return;
       }
-      next();
+
+      const title =
+        (req.body.title as string) || req.file.originalname.replace(/\.[^/.]+$/, '');
+      const range = parseClipRange(req.body.startSec, req.body.endSec);
+
+      console.log(
+        `[Transcribe/Extract] Upload received: file=${req.file.filename} bytes=${req.file.size} range=${range ? `${range.startSec}s-${range.endSec}s` : 'full'}`
+      );
+
+      const tExtract0 = Date.now();
+      const extraction = await audioExtractionService.extractAudio(
+        req.file.path,
+        undefined,
+        range
+      );
+      extractedAudioPath = extraction.audioPath;
+      const audioBytes = fs.statSync(extractedAudioPath).size;
+
+      console.log(
+        `[Transcribe/Extract] FFmpeg complete in ${Date.now() - tExtract0}ms: audio=${path.basename(
+          extractedAudioPath
+        )} bytes=${audioBytes} maxDb=${extraction.maxVolumeDb} meanDb=${extraction.meanVolumeDb}`
+      );
+
+      if (!speechToTextService.isConfigured()) {
+        cleanupFile(extractedAudioPath);
+        cleanupFile(uploadedVideoPath);
+        res.status(503).json({
+          success: false,
+          code: 'ASR_NOT_CONFIGURED',
+          error:
+            'ASR_NOT_CONFIGURED: Speech-to-text credentials are not configured on the backend. Set GEMINI_API_KEY, OPENAI_API_KEY, or GROQ_API_KEY in server/.env and restart the server.',
+        });
+        return;
+      }
+
+      const sourceDurationMs = Math.round(extraction.sourceDurationSeconds * 1000);
+      const offsetMs = range ? Math.round(range.startSec * 1000) : 0;
+      const clipEndMs = range
+        ? Math.min(sourceDurationMs || Math.round(range.endSec * 1000), Math.round(range.endSec * 1000))
+        : sourceDurationMs;
+
+      res.status(200).json({
+        success: true,
+        videoId: req.file.filename,
+        videoUrl: `/api/transcribe/video/${req.file.filename}`,
+        audioId: path.basename(extractedAudioPath),
+        title,
+        durationMs: sourceDurationMs,
+        sourceDurationSeconds: extraction.sourceDurationSeconds,
+        clipStartMs: offsetMs,
+        clipEndMs,
+        audioBytes,
+      });
+    } catch (err: unknown) {
+      cleanupFile(extractedAudioPath);
+      cleanupFile(uploadedVideoPath);
+      sendTranscribeError(err, res, next);
+    }
+  }
+);
+
+/**
+ * POST /api/transcribe/recognize
+ * Stage 2 of two-stage pipeline: transcribes an already-extracted MP3 audioId
+ * with real ASR, shifts timestamps to match the original video, and cleans up the MP3.
+ */
+router.post('/recognize', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  const { videoId, audioId, title, language, startSec, endSec, sourceDurationSeconds } =
+    req.body || {};
+
+  if (typeof videoId !== 'string' || typeof audioId !== 'string') {
+    res.status(400).json({
+      success: false,
+      error: 'MISSING_PARAMS: videoId and audioId are required.',
     });
-  },
+    return;
+  }
+
+  const safeAudioName = path.basename(audioId);
+  const safeVideoName = path.basename(videoId);
+  const audioPath = path.join(config.uploadTempDir, safeAudioName);
+  const videoPath = path.join(config.uploadTempDir, safeVideoName);
+
+  if (!fs.existsSync(audioPath)) {
+    res.status(404).json({
+      success: false,
+      error: 'AUDIO_NOT_FOUND: Extracted audio file expired or missing. Please upload again.',
+    });
+    return;
+  }
+
+  const abortController = new AbortController();
+  const handleClose = () => {
+    if (!res.writableEnded) {
+      abortController.abort();
+    }
+  };
+  res.on('close', handleClose);
+
+  try {
+    if (!speechToTextService.isConfigured()) {
+      cleanupFile(audioPath);
+      cleanupFile(videoPath);
+      res.status(503).json({
+        success: false,
+        code: 'ASR_NOT_CONFIGURED',
+        error:
+          'ASR_NOT_CONFIGURED: Speech-to-text credentials are not configured on the backend. Set GEMINI_API_KEY, OPENAI_API_KEY, or GROQ_API_KEY in server/.env and restart the server.',
+      });
+      return;
+    }
+
+    const lang = typeof language === 'string' && language.trim() ? language.trim() : undefined;
+    const range = parseClipRange(startSec, endSec);
+
+    console.log(`[Transcribe/Recognize] Starting ASR for audio=${safeAudioName}`);
+    const transcription = await speechToTextService.transcribe(
+      audioPath,
+      lang,
+      abortController.signal
+    );
+
+    const offsetMs = range ? Math.round(range.startSec * 1000) : 0;
+    const rawFinalSegments = transcription.segments.map((seg, idx) => ({
+      ...seg,
+      sentenceIndex: idx,
+      startMs: seg.startMs + offsetMs,
+      endMs: seg.endMs + offsetMs,
+    }));
+    const finalSegments = await attachAcousticBoundaries(audioPath, rawFinalSegments, offsetMs);
+
+    cleanupFile(audioPath);
+
+    const parsedSourceSec =
+      typeof sourceDurationSeconds === 'number' && Number.isFinite(sourceDurationSeconds)
+        ? sourceDurationSeconds
+        : 0;
+    const sourceDurationMs =
+      Math.round(parsedSourceSec * 1000) || transcription.durationMs + offsetMs;
+    const clipEndMs = range
+      ? Math.min(sourceDurationMs, Math.round(range.endSec * 1000))
+      : sourceDurationMs;
+
+    const lessonTitle = typeof title === 'string' && title.trim() ? title.trim() : safeVideoName;
+    const generatedClips = clipSegmentationService.generateClips(
+      finalSegments,
+      sourceDurationMs,
+      lessonTitle
+    );
+
+    res.status(200).json({
+      success: true,
+      videoId: safeVideoName,
+      videoUrl: `/api/transcribe/video/${safeVideoName}`,
+      title: lessonTitle,
+      language: transcription.language,
+      provider: transcription.provider,
+      model: transcription.model,
+      durationMs: sourceDurationMs,
+      clipStartMs: offsetMs,
+      clipEndMs,
+      rawText: transcription.text,
+      segments: finalSegments,
+      clips: generatedClips,
+    });
+  } catch (err: unknown) {
+    cleanupFile(audioPath);
+    cleanupFile(videoPath);
+    sendTranscribeError(err, res, next);
+  } finally {
+    res.off('close', handleClose);
+  }
+});
+
+/**
+ * POST /api/transcribe/upload
+ * Single-request endpoint: extracts original audio track via FFmpeg, validates audible signal,
+ * invokes real ASR, and returns sentence-level timestamped segments.
+ */
+router.post(
+  '/upload',
+  handleMulterUpload,
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     let extractedAudioPath: string | null = null;
+    const uploadedVideoPath = req.file?.path || null;
+
+    const abortController = new AbortController();
+    const handleClose = () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    };
+    res.on('close', handleClose);
 
     try {
       if (!req.file) {
@@ -109,42 +470,66 @@ router.post(
 
       const videoPath = req.file.path;
       const videoFilename = req.file.filename;
-      const language = (req.body.language as string) || undefined;
-      const title = (req.body.title as string) || req.file.originalname.replace(/\.[^/.]+$/, '');
-
-      // Optional clip range parameters (for short focused clip extraction from longer videos)
-      const startSec = req.body.startSec !== undefined ? parseFloat(req.body.startSec) : undefined;
-      const endSec = req.body.endSec !== undefined ? parseFloat(req.body.endSec) : undefined;
-      const range =
-        typeof startSec === 'number' && typeof endSec === 'number' && endSec > startSec
-          ? { startSec, endSec }
+      const language =
+        typeof req.body.language === 'string' && req.body.language.trim()
+          ? req.body.language.trim()
           : undefined;
+      const title =
+        (req.body.title as string) || req.file.originalname.replace(/\.[^/.]+$/, '');
+      const range = parseClipRange(req.body.startSec, req.body.endSec);
 
-      // 1. Extract audio track using FFmpeg (with range trimming if requested)
+      console.log(
+        `[Transcribe/Upload] Received file=${videoFilename} bytes=${req.file.size}`
+      );
       const extraction = await audioExtractionService.extractAudio(videoPath, undefined, range);
       extractedAudioPath = extraction.audioPath;
 
-      // 2. Perform Speech Recognition on the extracted audio track
-      const transcription = await speechToTextService.transcribe(extractedAudioPath, language);
-
-      // Clean up extracted temporary audio file now that transcription is complete
-      if (fs.existsSync(extractedAudioPath)) {
-        fs.unlinkSync(extractedAudioPath);
+      if (!speechToTextService.isConfigured()) {
+        cleanupFile(extractedAudioPath);
         extractedAudioPath = null;
+        cleanupFile(uploadedVideoPath);
+
+        res.status(503).json({
+          success: false,
+          code: 'ASR_NOT_CONFIGURED',
+          error:
+            'ASR_NOT_CONFIGURED: Speech-to-text credentials are not configured on the backend. Set GEMINI_API_KEY, OPENAI_API_KEY, or GROQ_API_KEY in server/.env and restart the server.',
+        });
+        return;
       }
 
-      // If range offset was used, shift segment timestamps so they align with original video
+      const transcription = await speechToTextService.transcribe(
+        extractedAudioPath,
+        language,
+        abortController.signal
+      );
+
       const offsetMs = range ? Math.round(range.startSec * 1000) : 0;
-      const finalSegments = transcription.segments.map((seg) => ({
+      const rawFinalSegments = transcription.segments.map((seg, idx) => ({
         ...seg,
+        sentenceIndex: idx,
         startMs: seg.startMs + offsetMs,
         endMs: seg.endMs + offsetMs,
       }));
+      const finalSegments = await attachAcousticBoundaries(
+        extractedAudioPath,
+        rawFinalSegments,
+        offsetMs
+      );
 
-      const totalDurationMs = transcription.durationMs || Math.round(extraction.durationSeconds * 1000);
+      cleanupFile(extractedAudioPath);
+      extractedAudioPath = null;
+
+      const sourceDurationMs =
+        Math.round(extraction.sourceDurationSeconds * 1000) ||
+        transcription.durationMs + offsetMs;
+      const clipEndMs = range
+        ? Math.min(sourceDurationMs, Math.round(range.endSec * 1000))
+        : sourceDurationMs;
+
       const generatedClips = clipSegmentationService.generateClips(
         finalSegments,
-        totalDurationMs,
+        sourceDurationMs,
         title
       );
 
@@ -155,34 +540,99 @@ router.post(
         title,
         language: transcription.language,
         provider: transcription.provider,
-        durationMs: totalDurationMs,
+        model: transcription.model,
+        durationMs: sourceDurationMs,
+        clipStartMs: offsetMs,
+        clipEndMs,
         rawText: transcription.text,
         segments: finalSegments,
         clips: generatedClips,
       });
     } catch (err: unknown) {
-      // Clean up extracted audio if error occurred mid-process
-      if (extractedAudioPath && fs.existsSync(extractedAudioPath)) {
-        try {
-          fs.unlinkSync(extractedAudioPath);
-        } catch {
-          // ignore cleanup error
-        }
-      }
-
-      const message = err instanceof Error ? err.message : String(err);
-      if (message.includes('NO_AUDIO_STREAM')) {
-        res.status(422).json({
-          success: false,
-          error: 'NO_AUDIO_STREAM: The uploaded video does not contain an audio track. Please upload a video with spoken English audio.',
-        });
-        return;
-      }
-
-      next(err);
+      cleanupFile(extractedAudioPath);
+      cleanupFile(uploadedVideoPath);
+      sendTranscribeError(err, res, next);
+    } finally {
+      res.off('close', handleClose);
     }
   }
 );
+
+/**
+ * POST /api/transcribe/boundaries
+ * Inspects an already-uploaded video's original audio track around each segment boundary
+ * to detect accurate phrase-end silences without modifying original transcript timestamps.
+ */
+router.post('/boundaries', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const { videoId, videoUrl, segments } = req.body || {};
+    const rawId =
+      typeof videoId === 'string' && videoId.trim()
+        ? videoId.trim()
+        : typeof videoUrl === 'string'
+        ? videoUrl.split('/').pop()?.split('?')[0] || ''
+        : '';
+
+    if (!rawId || !Array.isArray(segments) || segments.length === 0) {
+      res.status(400).json({
+        success: false,
+        error: 'MISSING_PARAMS: videoId (or videoUrl) and non-empty segments array are required.',
+      });
+      return;
+    }
+
+    const safeFilename = path.basename(rawId);
+    const filePath = path.join(config.uploadTempDir, safeFilename);
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({
+        success: false,
+        error: 'FILE_NOT_FOUND: Uploaded video not found for boundary analysis.',
+      });
+      return;
+    }
+
+    const validSegments: SubtitleSegment[] = segments
+      .filter(
+        (s: unknown): s is SubtitleSegment =>
+          Boolean(
+            s &&
+              typeof (s as SubtitleSegment).id === 'string' &&
+              typeof (s as SubtitleSegment).startMs === 'number' &&
+              typeof (s as SubtitleSegment).endMs === 'number'
+          )
+      )
+      .map((s, idx) => ({
+        id: s.id,
+        sentenceIndex: typeof s.sentenceIndex === 'number' ? s.sentenceIndex : idx,
+        startMs: s.startMs,
+        endMs: s.endMs,
+        hasWordTimestamps: Boolean(s.hasWordTimestamps),
+        text: typeof s.text === 'string' ? s.text : '',
+      }));
+
+    const alignedSegments = await audioExtractionService.alignAndSplitSegments(
+      filePath,
+      validSegments,
+      0
+    );
+    const boundaries = alignedSegments.map((seg) => ({
+      id: seg.id,
+      originalEndMs: seg.endMs,
+      playbackEndMs: seg.playbackEndMs ?? seg.endMs + 500,
+      detectionMethod: seg.boundaryDetectionMethod ?? 'fallback',
+      confidence: seg.confidence ?? 0.5,
+      needsReview: Boolean(seg.needsReview),
+    }));
+
+    res.json({
+      success: true,
+      segments: alignedSegments,
+      boundaries,
+    });
+  } catch (err: unknown) {
+    next(err);
+  }
+});
 
 /**
  * GET /api/transcribe/video/:videoId
@@ -204,9 +654,9 @@ router.get('/video/:videoId', (req: Request, res: Response): void => {
   const stat = fs.statSync(filePath);
   const fileSize = stat.size;
   const range = req.headers.range;
+  const contentType = getVideoMimeType(safeFilename);
 
   if (range) {
-    // Parse Range header (e.g. "bytes=32324-")
     const parts = range.replace(/bytes=/, '').split('-');
     const start = parseInt(parts[0], 10);
     const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
@@ -217,7 +667,7 @@ router.get('/video/:videoId', (req: Request, res: Response): void => {
       'Content-Range': `bytes ${start}-${end}/${fileSize}`,
       'Accept-Ranges': 'bytes',
       'Content-Length': chunksize,
-      'Content-Type': 'video/mp4',
+      'Content-Type': contentType,
     };
 
     res.writeHead(206, head);
@@ -225,7 +675,8 @@ router.get('/video/:videoId', (req: Request, res: Response): void => {
   } else {
     const head = {
       'Content-Length': fileSize,
-      'Content-Type': 'video/mp4',
+      'Accept-Ranges': 'bytes',
+      'Content-Type': contentType,
     };
     res.writeHead(200, head);
     fs.createReadStream(filePath).pipe(res);
@@ -245,7 +696,7 @@ router.delete('/cleanup/:videoId', (req: Request, res: Response): void => {
     try {
       fs.unlinkSync(filePath);
       res.json({ success: true, message: 'Temporary video cleaned up successfully.' });
-    } catch (err: unknown) {
+    } catch {
       res.status(500).json({ success: false, error: 'Failed to delete temporary video file.' });
     }
   } else {

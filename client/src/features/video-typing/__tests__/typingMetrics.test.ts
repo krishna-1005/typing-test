@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
+  normalizeTypingText,
+  evaluateTypedCharacters,
   evaluateCharacters,
   calculateKeystrokeStats,
   calculateGrossWpm,
@@ -34,14 +36,19 @@ describe('Typing Metrics: evaluateCharacters', () => {
     expect(result[4].status).toBe('pending');
   });
 
-  it('accurately identifies incorrect characters with case and punctuation sensitivity', () => {
-    const result = evaluateCharacters(target, 'helLo.');
-    expect(result[0].status).toBe('incorrect'); // 'h' vs 'H' (case sensitive)
-    expect(result[1].status).toBe('correct');   // 'e' vs 'e'
-    expect(result[2].status).toBe('correct');   // 'l' vs 'l'
-    expect(result[3].status).toBe('incorrect'); // 'L' vs 'l'
-    expect(result[4].status).toBe('correct');   // 'o' vs 'o'
-    expect(result[5].status).toBe('incorrect'); // '.' vs ','
+  it('ignores optional capitalization and punctuation while detecting letter mistakes', () => {
+    const flexibleResult = evaluateCharacters(target, 'helLo.');
+    expect(flexibleResult[0].status).toBe('correct'); // 'h' matches 'H'
+    expect(flexibleResult[1].status).toBe('correct'); // 'e' matches 'e'
+    expect(flexibleResult[2].status).toBe('correct'); // 'l' matches 'l'
+    expect(flexibleResult[3].status).toBe('correct'); // 'L' matches 'l'
+    expect(flexibleResult[4].status).toBe('correct'); // 'o' matches 'o'
+    expect(flexibleResult[5].status).toBe('cursor');  // '.' ignored; cursor sits at ','
+
+    const typoResult = evaluateCharacters(target, 'hxllo');
+    expect(typoResult[0].status).toBe('correct');
+    expect(typoResult[1].status).toBe('incorrect'); // 'x' vs 'e'
+    expect(typoResult[2].status).toBe('correct');
   });
 
   it('handles complete matching sentence with no cursor', () => {
@@ -272,7 +279,7 @@ describe('Typing Metrics: aggregateSessionMetrics & XP Reward', () => {
     const session = aggregateSessionMetrics(sampleResults);
     expect(session.isComplete).toBe(true);
     expect(session.totalKeystrokes).toBe(31);
-    expect(session.correctCharacters).toBe(31);
+    expect(session.correctCharacters).toBe(29);
     expect(session.accuracy).toBe(100.0);
     expect(session.elapsedSeconds).toBe(20.0);
   });
@@ -291,5 +298,154 @@ describe('Typing Metrics: aggregateSessionMetrics & XP Reward', () => {
 
     expect(beginnerXp).toBeGreaterThan(0);
     expect(expertXp).toBeGreaterThan(beginnerXp);
+  });
+});
+
+describe('Flexible Typing Mode: Normalization, Accuracy & Mode Completion', () => {
+  const target = 'Hey! How are you doing today?';
+
+  it('normalizes lowercase, punctuation, special chars, and spacing only for comparison', () => {
+    expect(normalizeTypingText(target)).toBe('hey how are you doing today');
+    expect(normalizeTypingText('  HEY!!   HOW   are, you? doing... today?!  ')).toBe(
+      'hey how are you doing today'
+    );
+    expect(target).toBe('Hey! How are you doing today?');
+  });
+
+  it('accepts equivalent lowercase, uppercase, missing/extra punctuation, and multiple spaces with 100% accuracy', () => {
+    const equivalentInputs = [
+      'hey how are you doing today',
+      'Hey how are you doing today',
+      'HEY! HOW ARE YOU DOING TODAY?',
+      'Hey! How are you doing today?',
+      '  hey!!   how   are   you doing   today?!  ',
+    ];
+
+    for (const typed of equivalentInputs) {
+      const strictMetrics = computeTypingMetrics({
+        target,
+        typed,
+        elapsedSeconds: 10,
+        rawErrors: 0,
+        totalKeystrokes: typed.length,
+        mode: 'strict',
+      });
+      const relaxedMetrics = computeTypingMetrics({
+        target,
+        typed,
+        elapsedSeconds: 10,
+        rawErrors: 0,
+        totalKeystrokes: typed.length,
+        mode: 'relaxed',
+      });
+
+      expect(strictMetrics.isComplete).toBe(true);
+      expect(strictMetrics.unresolvedErrors).toBe(0);
+      expect(strictMetrics.accuracy).toBe(100.0);
+      expect(strictMetrics.rawAccuracy).toBe(100.0);
+      expect(strictMetrics.completionPercentage).toBe(100);
+
+      expect(relaxedMetrics.isComplete).toBe(true);
+      expect(relaxedMetrics.accuracy).toBe(100.0);
+    }
+  });
+
+  it('still rejects incorrect spelling, missing words, extra words, word order changes, and empty input', () => {
+    const invalidInputs = [
+      { label: 'incorrect spelling', typed: 'hey how are yuo doing today' },
+      { label: 'missing word', typed: 'hey how are doing today' },
+      { label: 'extra word', typed: 'hey how are you really doing today' },
+      { label: 'word order change', typed: 'hey how you are doing today' },
+      { label: 'empty input', typed: '' },
+      { label: 'whitespace-only input', typed: '   ' },
+    ];
+
+    for (const { typed } of invalidInputs) {
+      expect(isSentenceCompleted(target, typed, 'strict')).toBe(false);
+    }
+
+    expect(isSentenceCompleted(target, '', 'relaxed')).toBe(false);
+    expect(isSentenceCompleted(target, '   ', 'relaxed')).toBe(false);
+    expect(isSentenceCompleted(target, 'hey how are you really doing today', 'relaxed')).toBe(true);
+
+    const misspelledMetrics = computeTypingMetrics({
+      target,
+      typed: 'hey how are yuo doing today',
+      elapsedSeconds: 10,
+      rawErrors: 2,
+      totalKeystrokes: 27,
+      mode: 'strict',
+    });
+    expect(misspelledMetrics.isComplete).toBe(false);
+    expect(misspelledMetrics.unresolvedErrors).toBeGreaterThan(0);
+    expect(misspelledMetrics.accuracy!).toBeLessThan(100);
+  });
+
+  it('evaluates live character feedback without penalizing optional case/punctuation/spacing', () => {
+    const feedbackOk = evaluateTypedCharacters(target, 'hey!!  HOW');
+    expect(feedbackOk.every((item) => item.isMatch)).toBe(true);
+
+    const feedbackTypo = evaluateTypedCharacters(target, 'hey xow');
+    expect(feedbackTypo[4]).toEqual({ char: 'x', isMatch: false, index: 4 });
+    expect(feedbackTypo[5]).toEqual({ char: 'o', isMatch: true, index: 5 });
+  });
+
+  it('passes all flexible comparison regression cases regardless of Strict/Relaxed mode while rejecting spelling & word-order errors', () => {
+    const acceptedCases = [
+      { expected: 'Hello World', typed: 'hello world' },
+      { expected: "Don't worry!", typed: 'dont worry' },
+      { expected: 'How are you?', typed: 'how are you' },
+      { expected: 'I am ready.', typed: 'i am ready' },
+      // Extra punctuation, uppercase, and whitespace must also not penalize accuracy
+      { expected: 'Hello, how are you?', typed: 'Hello how are you' },
+      { expected: 'Hello, how are you?', typed: '  HELLO!!  how   are   YOU?! ' },
+    ];
+
+    for (const { expected, typed } of acceptedCases) {
+      expect(isSentenceCompleted(expected, typed, 'strict')).toBe(true);
+      expect(isSentenceCompleted(expected, typed, 'relaxed')).toBe(true);
+
+      const strictMetrics = computeTypingMetrics({
+        target: expected,
+        typed,
+        elapsedSeconds: 8,
+        rawErrors: 0,
+        totalKeystrokes: typed.length,
+        mode: 'strict',
+      });
+      expect(strictMetrics.unresolvedErrors).toBe(0);
+      expect(strictMetrics.accuracy).toBe(100.0);
+      expect(strictMetrics.rawAccuracy).toBe(100.0);
+      expect(strictMetrics.isComplete).toBe(true);
+
+      const liveFeedback = evaluateTypedCharacters(expected, typed);
+      expect(liveFeedback.every((item) => item.isMatch)).toBe(true);
+    }
+
+    // Regression: Spelling error ("Beautiful morning" vs "Beautifull morning")
+    const spellingMetrics = computeTypingMetrics({
+      target: 'Beautiful morning',
+      typed: 'Beautifull morning',
+      elapsedSeconds: 8,
+      rawErrors: 1,
+      totalKeystrokes: 18,
+      mode: 'strict',
+    });
+    expect(spellingMetrics.isComplete).toBe(false);
+    expect(spellingMetrics.unresolvedErrors).toBeGreaterThan(0);
+    expect(spellingMetrics.accuracy!).toBeLessThan(100);
+
+    // Regression: Word-order error ("I like English" vs "I English like")
+    const orderMetrics = computeTypingMetrics({
+      target: 'I like English',
+      typed: 'I English like',
+      elapsedSeconds: 8,
+      rawErrors: 2,
+      totalKeystrokes: 14,
+      mode: 'strict',
+    });
+    expect(orderMetrics.isComplete).toBe(false);
+    expect(orderMetrics.unresolvedErrors).toBeGreaterThan(0);
+    expect(orderMetrics.accuracy!).toBeLessThan(100);
   });
 });

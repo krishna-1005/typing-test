@@ -8,12 +8,18 @@
  * - Preserves exact original video/audio timestamp references
  */
 
-import type { TranscriptSegment, VideoLesson, LessonDifficulty } from '../types';
+import type {
+  TranscriptSegment,
+  VideoLesson,
+  LessonDifficulty,
+  VideoLessonCategory,
+} from '../types';
 
 export interface ClipSegmentationOptions {
   sourceLessonId: string;
   baseTitle: string;
   description?: string;
+  category?: VideoLessonCategory;
   difficulty: LessonDifficulty;
   videoUrl: string;
   sourceDurationMs: number;
@@ -52,6 +58,7 @@ export function segmentIntoShortLessons(options: ClipSegmentationOptions): Video
     sourceLessonId,
     baseTitle,
     description = '',
+    category = 'user-upload',
     difficulty,
     videoUrl,
     sourceDurationMs,
@@ -108,6 +115,7 @@ export function segmentIntoShortLessons(options: ClipSegmentationOptions): Video
         description:
           description ||
           `Focused English listening clip (${currentGroup.length} sentences, ${Math.round((clipEndMs - clipStartMs) / 1000)}s duration).`,
+        category,
         difficulty,
         videoUrl,
         durationMs: clipEndMs - clipStartMs,
@@ -150,6 +158,7 @@ export function segmentIntoShortLessons(options: ClipSegmentationOptions): Video
         description:
           description ||
           `Focused English listening clip (${currentGroup.length} sentences, ${Math.round(duration / 1000)}s duration).`,
+        category,
         difficulty,
         videoUrl,
         durationMs: duration,

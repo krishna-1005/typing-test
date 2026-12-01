@@ -6,14 +6,14 @@ import {
   Headphones,
   BookOpen,
   Award,
-  Trophy,
-  BarChart3,
-  User,
+  BarChart2,
   Settings,
-  Bot,
+  User,
   Mic,
-  Check,
+  Bot,
+  Trophy,
   X,
+  Check,
 } from 'lucide-react';
 import { useGuide } from '../../context/GuideContext';
 
@@ -24,140 +24,85 @@ interface SidebarProps {
 
 interface NavItem {
   name: string;
-  href: string;
+  path: string;
   icon: React.ElementType;
   badge?: string;
-  badgeVariant?: 'primary' | 'soon' | 'ready';
-  phase?: string;
+  badgeVariant?: 'primary' | 'neutral';
+  moduleKey: string;
 }
 
 const mainNavItems: NavItem[] = [
-  {
-    name: 'Dashboard',
-    href: '/dashboard',
-    icon: LayoutDashboard,
-    phase: 'Foundation',
-  },
+  { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard, moduleKey: 'dashboard' },
   {
     name: 'Video Typing',
-    href: '/practice/video',
+    path: '/practice/video',
     icon: Video,
-    badge: 'Module 1',
+    badge: 'Live',
     badgeVariant: 'primary',
-    phase: 'Phase 3',
+    moduleKey: 'video-typing',
   },
-  {
-    name: 'Listening Practice',
-    href: '/practice/listening',
-    icon: Headphones,
-    phase: 'Phase 7',
-  },
-  {
-    name: 'Vocabulary Builder',
-    href: '/vocabulary',
-    icon: BookOpen,
-    phase: 'Phase 8',
-  },
-  {
-    name: 'Daily Challenges',
-    href: '/challenges',
-    icon: Award,
-    phase: 'Phase 9',
-  },
-  {
-    name: 'Leaderboard',
-    href: '/leaderboard',
-    icon: Trophy,
-    phase: 'Phase 9',
-  },
-  {
-    name: 'Analytics',
-    href: '/analytics',
-    icon: BarChart3,
-    phase: 'Phase 6',
-  },
+  { name: 'Analytics', path: '/analytics', icon: BarChart2, moduleKey: 'analytics' },
+  { name: 'Listening', path: '/practice/listening', icon: Headphones, badge: 'Soon', badgeVariant: 'neutral', moduleKey: 'listening' },
+  { name: 'Vocabulary', path: '/vocabulary', icon: BookOpen, badge: 'Soon', badgeVariant: 'neutral', moduleKey: 'vocabulary' },
+  { name: 'Speaking', path: '/speaking', icon: Mic, badge: 'Soon', badgeVariant: 'neutral', moduleKey: 'speaking' },
 ];
 
 const futureNavItems: NavItem[] = [
-  {
-    name: 'AI English Tutor',
-    href: '/tutor',
-    icon: Bot,
-    badge: 'Phase 10',
-    badgeVariant: 'soon',
-  },
-  {
-    name: 'Speaking Practice',
-    href: '/speaking',
-    icon: Mic,
-    badge: 'Phase 11',
-    badgeVariant: 'soon',
-  },
+  { name: 'Challenges', path: '/challenges', icon: Award, badge: 'Soon', badgeVariant: 'neutral', moduleKey: 'challenges' },
+  { name: 'Leaderboard', path: '/leaderboard', icon: Trophy, badge: 'Soon', badgeVariant: 'neutral', moduleKey: 'leaderboard' },
+  { name: 'AI Tutor', path: '/tutor', icon: Bot, badge: 'Soon', badgeVariant: 'neutral', moduleKey: 'tutor' },
 ];
 
 const bottomNavItems: NavItem[] = [
-  {
-    name: 'User Profile',
-    href: '/profile',
-    icon: User,
-  },
-  {
-    name: 'Settings',
-    href: '/settings',
-    icon: Settings,
-  },
+  { name: 'Profile', path: '/profile', icon: User, moduleKey: 'profile' },
+  { name: 'Settings', path: '/settings', icon: Settings, moduleKey: 'settings' },
 ];
 
 export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) => {
-  const { hasVisited, markVisited } = useGuide();
-
-  const handleNavClick = (href: string) => {
-    markVisited(href);
-    onCloseMobile();
-  };
+  const { hasVisited } = useGuide();
 
   const renderNavList = (items: NavItem[]) => (
     <ul className="space-y-1">
       {items.map((item) => {
         const Icon = item.icon;
-        const visited = hasVisited(item.href);
+        const visited = hasVisited(item.path);
 
         return (
-          <li key={item.href}>
+          <li key={item.path}>
             <NavLink
-              to={item.href}
-              onClick={() => handleNavClick(item.href)}
+              to={item.path}
+              onClick={onCloseMobile}
               className={({ isActive }) =>
-                `flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all group ${
+                `group flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-150 ${
                   isActive
-                    ? 'bg-brand-600 text-white shadow-sm shadow-brand-500/30'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-brand-600 text-white shadow-sm'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/[0.05] hover:text-zinc-950 dark:hover:text-zinc-100'
                 }`
               }
             >
               {({ isActive }) => (
                 <>
-                  <div className="flex items-center gap-3 truncate">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <Icon
-                      className={`w-4 h-4 shrink-0 transition-transform group-hover:scale-110 ${
+                      className={`w-4 h-4 shrink-0 transition-colors ${
                         isActive
                           ? 'text-white'
-                          : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-200'
+                          : 'text-zinc-400 dark:text-zinc-500 group-hover:text-brand-600 dark:group-hover:text-brand-400'
                       }`}
                     />
                     <span className="truncate">{item.name}</span>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {/* Visited tick mark */}
                     {visited && (
                       <span
-                        className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold ${
-                          isActive
-                            ? 'bg-white/25 text-white'
-                            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-400'
-                        }`}
                         title="Visited destination"
+                        className={`w-4 h-4 rounded-full flex items-center justify-center ${
+                          isActive
+                            ? 'bg-white/20 text-white'
+                            : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        }`}
                       >
                         <Check className="w-2.5 h-2.5 stroke-[3]" />
                       </span>
@@ -166,12 +111,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
                     {/* Badge */}
                     {item.badge && (
                       <span
-                        className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-md ${
+                        className={`text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-md ${
                           item.badgeVariant === 'primary'
                             ? isActive
                               ? 'bg-white/20 text-white'
-                              : 'bg-brand-100 text-brand-700 dark:bg-brand-950 dark:text-brand-300'
-                            : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                              : 'bg-brand-500/12 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300'
+                            : isActive
+                              ? 'bg-white/15 text-white/90'
+                              : 'bg-zinc-100 text-zinc-500 dark:bg-white/[0.06] dark:text-zinc-400'
                         }`}
                       >
                         {item.badge}
@@ -192,51 +139,54 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
       {/* Mobile backdrop */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-sm lg:hidden transition-opacity"
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden transition-opacity"
           onClick={onCloseMobile}
         />
       )}
 
       {/* Sidebar container */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-white dark:bg-surface-dark border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between transition-transform duration-300 ease-in-out lg:translate-x-0 lg:static lg:h-[calc(100vh-4rem)] ${
+        className={`fixed inset-y-0 left-0 z-40 w-64 bg-white dark:bg-surface-dark border-r border-zinc-200/80 dark:border-white/[0.07] flex flex-col justify-between transition-transform duration-200 ease-out lg:translate-x-0 lg:static lg:h-[calc(100vh-4rem)] ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         {/* Mobile Header */}
-        <div className="flex items-center justify-between p-4 border-b border-slate-200 dark:border-slate-800 lg:hidden">
-          <span className="font-bold text-slate-800 dark:text-white">Navigation</span>
+        <div className="flex items-center justify-between p-4 border-b border-zinc-200/80 dark:border-white/[0.07] lg:hidden">
+          <span className="text-sm font-bold tracking-tight text-zinc-900 dark:text-white">
+            Workspace Menu
+          </span>
           <button
+            type="button"
             onClick={onCloseMobile}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-white/[0.06]"
             aria-label="Close navigation"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Scrollable nav items */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6">
+        <div className="flex-1 overflow-y-auto px-3.5 py-5 space-y-6">
           <div>
-            <div className="px-3 mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400">
-              <span>Core Learning</span>
-              <span>Roadmap</span>
+            <div className="px-3 mb-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400 dark:text-zinc-500">
+              <span>Practice Studio</span>
+              <span>Active</span>
             </div>
             {renderNavList(mainNavItems)}
           </div>
 
           <div>
-            <div className="px-3 mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400">
-              Future Modules
+            <div className="px-3 mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400 dark:text-zinc-500">
+              Upcoming Modules
             </div>
             {renderNavList(futureNavItems)}
           </div>
         </div>
 
         {/* Bottom account items */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-surface-darker/40">
-          <div className="px-3 mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400">
-            Account & System
+        <div className="p-3.5 border-t border-zinc-200/80 dark:border-white/[0.07] bg-zinc-50/60 dark:bg-white/[0.015]">
+          <div className="px-3 mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400 dark:text-zinc-500">
+            Workspace
           </div>
           {renderNavList(bottomNavItems)}
         </div>
@@ -244,4 +194,3 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
     </>
   );
 };
-

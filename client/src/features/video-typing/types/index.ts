@@ -5,9 +5,49 @@
 
 export type PracticeMode = 'strict' | 'relaxed';
 
+/**
+ * Listening workflow modes. Extensible for future `'custom'` practice segments.
+ */
+export type ListeningPracticeMode = 'smart-sentence' | 'continuous' | 'custom';
+
+/**
+ * Mode-agnostic playable practice unit supporting Smart Sentence, Continuous Listening,
+ * and future Custom Practice ranges.
+ */
+export interface PlaybackRange {
+  id: string;
+  label?: string;
+  startMs: number;
+  endMs: number;
+  playbackEndMs?: number;
+  transcriptText: string;
+  segments?: TranscriptSegment[];
+  isCustom?: boolean;
+}
+
 export type CharacterState = 'pending' | 'correct' | 'incorrect' | 'cursor';
 
 export type LessonDifficulty = 'beginner' | 'intermediate' | 'advanced' | 'expert';
+
+export type VideoLessonCategory = 'recent-movies' | 'tv-shows' | 'anime' | 'user-upload';
+
+export type AudioLanguage = 'en' | 'ja' | 'en-dub';
+
+export type TranscriptLanguage = 'en' | 'ja';
+
+export type LicenseStatus =
+  | 'licensed'
+  | 'authorized-embed'
+  | 'cc-licensed'
+  | 'user-uploaded'
+  | 'requires-license';
+
+export type AnimeThemeTag =
+  | 'character-conversations'
+  | 'iconic-speeches'
+  | 'emotional-dialogues'
+  | 'motivational-speeches'
+  | 'everyday-conversations';
 
 /**
  * Detailed representation of each character in the active target sentence.
@@ -72,6 +112,12 @@ export interface TypingMetrics {
   isComplete: boolean;
 }
 
+export type BoundaryDetectionMethod =
+  | 'word-timestamp'
+  | 'audio-silence'
+  | 'fallback'
+  | 'manual-override';
+
 /**
  * Video Transcript Segment (sentence-level subtitle chunk)
  */
@@ -80,6 +126,16 @@ export interface TranscriptSegment {
   sentenceIndex: number;
   startMs: number;
   endMs: number;
+  /** Refined acoustic playback stop boundary in ms (original endMs is preserved for display/transcript) */
+  playbackEndMs?: number;
+  boundaryDetectionMethod?: BoundaryDetectionMethod;
+  /** Alignment confidence score in [0, 1] */
+  confidence?: number;
+  /** Flagged true when acoustic alignment is uncertain and benefits from manual review */
+  needsReview?: boolean;
+  speaker?: string;
+  /** Future Custom Practice compatibility flag */
+  isCustomSegment?: boolean;
   text: string;
   difficulty?: LessonDifficulty;
 }
@@ -90,15 +146,34 @@ export interface TranscriptSegment {
 export interface VideoLesson {
   id: string;
   title: string;
+  contentTitle?: string;
+  sceneTitle?: string;
   description: string;
+  category: VideoLessonCategory;
   difficulty: LessonDifficulty;
+  releaseYear?: number;
+  sourceType?: 'video' | 'youtube';
+  youtubeVideoId?: string;
   videoUrl: string;
   durationMs: number;
   segments: TranscriptSegment[];
+  /** Preserved original full recognized transcript text before segment splitting */
+  rawTranscript?: string;
   clipStartMs?: number;
   clipEndMs?: number;
   estimatedMinutes?: number;
   sourceVideoUrl?: string;
+  license?: string;
+  licenseStatus?: LicenseStatus;
+  animeTitle?: string;
+  animeTheme?: AnimeThemeTag;
+  audioLanguage?: AudioLanguage;
+  transcriptLanguage?: TranscriptLanguage;
+  thumbnailUrl?: string;
+  sourceUrl?: string;
+  isUserUpload?: boolean;
+  /** True once segments have passed acoustic phrase splitting & boundary alignment */
+  boundaryAligned?: boolean;
 }
 
 /**
@@ -125,8 +200,13 @@ export interface VideoSyncState {
   durationMs: number;
 }
 
+export type SentenceCompletionStatus =
+  | 'exact'
+  | 'completed-with-errors'
+  | 'skipped';
+
 /**
- * Individual sentence result within a completed session
+ * Individual sentence result within a completed or in-progress session
  */
 export interface SentenceSessionResult {
   segmentId: string;
@@ -135,6 +215,9 @@ export interface SentenceSessionResult {
   typedText: string;
   metrics: TypingMetrics;
   replayCount: number;
+  missingWords?: string[];
+  extraWords?: string[];
+  completionStatus?: SentenceCompletionStatus;
 }
 
 /**
@@ -147,6 +230,7 @@ export interface LessonSessionReport {
   practiceMode: PracticeMode;
   overallMetrics: TypingMetrics;
   sentenceResults: SentenceSessionResult[];
+  totalSentences?: number;
   totalReplays: number;
   xpEarned: number;
   completedAt: string;

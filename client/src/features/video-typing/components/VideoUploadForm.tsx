@@ -24,17 +24,32 @@ import {
   Languages,
   X,
 } from 'lucide-react';
-import type { VideoLesson, LessonDifficulty, TranscriptSegment } from '../types';
+import type {
+  VideoLesson,
+  LessonDifficulty,
+  TranscriptSegment,
+  VideoLessonCategory,
+  AudioLanguage,
+  TranscriptLanguage,
+  AnimeThemeTag,
+} from '../types';
+import { ANIME_THEME_LABELS, POPULAR_ANIME_SERIES } from '../data/animeLessons';
 import { parseSrtOrVtt, parseManualTranscript } from '../utils/subtitleParser';
-import { transcribeService } from '../services/transcribeService';
+import {
+  transcribeService,
+  type TranscribeStatusResponse,
+} from '../services/transcribeService';
 
 export interface VideoUploadFormProps {
   onStartCustomPractice: (lesson: VideoLesson) => void;
   onReviewTranscript?: (lesson: VideoLesson, providerName?: string) => void;
   onCancel: () => void;
+  defaultCategory?: VideoLessonCategory;
+  defaultContentTitle?: string;
+  defaultReleaseYear?: number;
 }
 
-const MAX_FILE_SIZE_MB = 150;
+const DEFAULT_MAX_FILE_SIZE_MB = 100;
 const SUPPORTED_VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-matroska'];
 
 type ProcessingStage = 'idle' | 'uploading' | 'extracting' | 'transcribing' | 'completed' | 'error';
@@ -43,15 +58,45 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
   onStartCustomPractice,
   onReviewTranscript,
   onCancel,
+  defaultCategory = 'recent-movies',
+  defaultContentTitle = '',
+  defaultReleaseYear,
 }) => {
   // Workflow Mode: AI Automatic Transcription vs Manual/Subtitles
   const [transcriptionMethod, setTranscriptionMethod] = useState<'ai' | 'subtitles'>('ai');
 
   // Form Inputs
   const [title, setTitle] = useState('');
+  const [contentTitle, setContentTitle] = useState(defaultContentTitle);
+  const [releaseYear, setReleaseYear] = useState<string>(
+    defaultReleaseYear ? String(defaultReleaseYear) : ''
+  );
   const [description, setDescription] = useState('');
+  const [category, setCategory] = useState<VideoLessonCategory>(defaultCategory);
+  const [animeTitle, setAnimeTitle] = useState(
+    defaultCategory === 'anime' ? defaultContentTitle : ''
+  );
+  const [animeTheme, setAnimeTheme] = useState<AnimeThemeTag>('character-conversations');
   const [difficulty, setDifficulty] = useState<LessonDifficulty>('intermediate');
+  const [audioLanguage, setAudioLanguage] = useState<AudioLanguage>('en');
+  const [transcriptLanguage, setTranscriptLanguage] = useState<TranscriptLanguage>('en');
   const [language, setLanguage] = useState<string>('en');
+
+  useEffect(() => {
+    setCategory(defaultCategory);
+    if (defaultContentTitle) {
+      setContentTitle(defaultContentTitle);
+      if (defaultCategory === 'anime') {
+        setAnimeTitle(defaultContentTitle);
+      }
+    }
+    if (defaultReleaseYear) {
+      setReleaseYear(String(defaultReleaseYear));
+    }
+    if (defaultCategory === 'anime' && audioLanguage === 'en') {
+      setAudioLanguage('en-dub');
+    }
+  }, [defaultCategory, defaultContentTitle, defaultReleaseYear]);
 
   // Video State
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -78,8 +123,36 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
   const [clipEndSec, setClipEndSec] = useState<number>(10);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
 
+  // Backend ASR status & limits check
+  const [asrStatus, setAsrStatus] = useState<TranscribeStatusResponse | null>(null);
+  const [asrStatusError, setAsrStatusError] = useState<string | null>(null);
+
   // Drag-and-drop state
   const [isDragging, setIsDragging] = useState<boolean>(false);
+
+  const maxFileSizeMb = asrStatus?.limits?.maxUploadSizeMb || DEFAULT_MAX_FILE_SIZE_MB;
+
+  useEffect(() => {
+    let active = true;
+    transcribeService
+      .getStatus()
+      .then((status) => {
+        if (active) {
+          setAsrStatus(status);
+          setAsrStatusError(null);
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setAsrStatusError(
+            err instanceof Error ? err.message : 'Unable to reach backend transcription service.'
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Revoke preview object URLs on unmount or file replacement
   useEffect(() => {
@@ -112,8 +185,8 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
     }
 
     const sizeInMb = file.size / (1024 * 1024);
-    if (sizeInMb > MAX_FILE_SIZE_MB) {
-      setVideoError(`File size exceeds limit (${sizeInMb.toFixed(1)}MB). Max allowed is ${MAX_FILE_SIZE_MB}MB.`);
+    if (sizeInMb > maxFileSizeMb) {
+      setVideoError(`File size exceeds limit (${sizeInMb.toFixed(1)}MB). Max allowed is ${maxFileSizeMb}MB.`);
       return;
     }
 
@@ -257,20 +330,44 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
       const result = await promise;
       setProcessingStage('completed');
 
+      const parsedYear = parseInt(releaseYear, 10);
       const customLesson: VideoLesson = {
         id: `upload-${Date.now()}`,
         title: result.title || title.trim() || 'Custom Upload Lesson',
+        contentTitle:
+          category === 'anime'
+            ? animeTitle.trim() || contentTitle.trim() || undefined
+            : contentTitle.trim() || undefined,
+        sceneTitle: title.trim() || result.title || undefined,
+        releaseYear: Number.isFinite(parsedYear) ? parsedYear : undefined,
         description:
           description.trim() ||
-          `Video transcript generated with ${result.provider} (${result.segments.length} sentences).`,
+          `Video transcript generated with ${result.provider}${result.model ? ` (${result.model})` : ''} (${result.segments.length} sentences).`,
+        category,
         difficulty,
+        audioLanguage,
+        transcriptLanguage,
+        ...(category === 'anime'
+          ? {
+              animeTitle: animeTitle.trim() || contentTitle.trim() || undefined,
+              animeTheme,
+            }
+          : {}),
+        isUserUpload: true,
+        license: 'User Uploaded (Authorized Personal Practice)',
+        licenseStatus: 'user-uploaded',
         videoUrl: result.videoUrl, // Streams via backend with HTTP 206 Range support!
         durationMs: result.durationMs || videoDurationMs,
+        clipStartMs: typeof result.clipStartMs === 'number' ? result.clipStartMs : undefined,
+        clipEndMs: typeof result.clipEndMs === 'number' ? result.clipEndMs : undefined,
         segments: result.segments,
+        rawTranscript: result.rawText,
+        boundaryAligned: result.segments.some((s) => typeof s.playbackEndMs === 'number'),
       };
 
+      const providerLabel = result.model ? `${result.provider} · ${result.model}` : result.provider;
       if (onReviewTranscript) {
-        onReviewTranscript(customLesson, result.provider);
+        onReviewTranscript(customLesson, providerLabel);
       } else {
         onStartCustomPractice(customLesson);
       }
@@ -307,11 +404,30 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
       return;
     }
 
+    const parsedYear = parseInt(releaseYear, 10);
     const finalLesson: VideoLesson = {
       id: `user-upload-${Date.now()}`,
       title: title.trim() || 'Custom Upload Lesson',
+      contentTitle:
+        category === 'anime'
+          ? animeTitle.trim() || contentTitle.trim() || undefined
+          : contentTitle.trim() || undefined,
+      sceneTitle: title.trim() || undefined,
+      releaseYear: Number.isFinite(parsedYear) ? parsedYear : undefined,
       description: description.trim() || `User uploaded video practice (${parsedSegments.length} sentences).`,
+      category,
       difficulty,
+      audioLanguage,
+      transcriptLanguage,
+      ...(category === 'anime'
+        ? {
+            animeTitle: animeTitle.trim() || contentTitle.trim() || undefined,
+            animeTheme,
+          }
+        : {}),
+      isUserUpload: true,
+      license: 'User Uploaded (Authorized Personal Practice)',
+      licenseStatus: 'user-uploaded',
       videoUrl: previewUrl,
       durationMs: videoDurationMs || parsedSegments.length * 6000,
       segments: parsedSegments,
@@ -378,7 +494,7 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
       <div className="space-y-2">
         <label className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center justify-between">
           <span>1. Select English Video File (MP4, WebM, MOV)</span>
-          <span className="text-xs font-normal text-slate-400">Max size: {MAX_FILE_SIZE_MB}MB</span>
+          <span className="text-xs font-normal text-slate-400">Max size: {maxFileSizeMb}MB</span>
         </label>
 
         <div
@@ -444,9 +560,9 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
         )}
       </div>
 
-      {/* Step 2: Metadata (Title, Difficulty, Language) */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="space-y-1">
+      {/* Step 2: Metadata (Title, Category, Difficulty, Audio & Transcript Language) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="space-y-1 md:col-span-2 lg:col-span-1">
           <label className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             2. Lesson Title
           </label>
@@ -454,11 +570,39 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="e.g. Technology Interview or TED Talk"
+            placeholder={category === 'anime' ? 'e.g. Naruto Speech or Dialogue' : 'e.g. Technology Interview'}
             disabled={isProcessing}
             required
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-surface-cardDark text-slate-900 dark:text-slate-100 text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none"
           />
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Category
+          </label>
+          <select
+            value={category}
+            onChange={(e) => {
+              const nextCat = e.target.value as VideoLessonCategory;
+              setCategory(nextCat);
+              if (nextCat === 'anime' && audioLanguage === 'en') {
+                setAudioLanguage('en-dub');
+              } else if (
+                (nextCat === 'recent-movies' || nextCat === 'tv-shows') &&
+                audioLanguage === 'en-dub'
+              ) {
+                setAudioLanguage('en');
+              }
+            }}
+            disabled={isProcessing}
+            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-surface-cardDark text-slate-900 dark:text-slate-100 text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none"
+          >
+            <option value="recent-movies">Recent Movies</option>
+            <option value="tv-shows">TV Shows</option>
+            <option value="anime">Anime</option>
+            <option value="user-upload">General Upload</option>
+          </select>
         </div>
 
         <div className="space-y-1">
@@ -481,19 +625,121 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
         <div className="space-y-1">
           <label className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1">
             <Languages className="w-4 h-4 text-brand-500" />
-            <span>Language</span>
+            <span>Audio Language</span>
           </label>
           <select
-            value={language}
-            onChange={(e) => setLanguage(e.target.value)}
+            value={audioLanguage}
+            onChange={(e) => {
+              const nextAudio = e.target.value as AudioLanguage;
+              setAudioLanguage(nextAudio);
+              setLanguage(nextAudio === 'ja' ? 'ja' : 'en');
+              setTranscriptLanguage('en');
+            }}
             disabled={isProcessing}
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-surface-cardDark text-slate-900 dark:text-slate-100 text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none"
           >
-            <option value="en">English (Default)</option>
-            <option value="">Auto-Detect Language</option>
+            <option value="en">English (Original)</option>
+            <option value="en-dub">English Dub</option>
+            <option value="ja">Japanese (Original Audio)</option>
           </select>
         </div>
       </div>
+
+      {/* Anime-Specific Metadata (shown when Category is Anime) */}
+      {category === 'anime' && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 rounded-2xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200/70 dark:border-indigo-800/40">
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              Anime Series Title (Optional)
+            </label>
+            <input
+              type="text"
+              list="popular-anime-list"
+              value={animeTitle}
+              onChange={(e) => setAnimeTitle(e.target.value)}
+              placeholder="e.g. Naruto, Spy x Family, Haikyuu!!"
+              disabled={isProcessing}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-surface-cardDark text-slate-900 dark:text-slate-100 text-xs focus:ring-2 focus:ring-brand-500 focus:outline-none"
+            />
+            <datalist id="popular-anime-list">
+              {POPULAR_ANIME_SERIES.map((series) => (
+                <option key={series.title} value={series.title} />
+              ))}
+            </datalist>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              Dialogue Style
+            </label>
+            <select
+              value={animeTheme}
+              onChange={(e) => setAnimeTheme(e.target.value as AnimeThemeTag)}
+              disabled={isProcessing}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-surface-cardDark text-slate-900 dark:text-slate-100 text-xs focus:ring-2 focus:ring-brand-500 focus:outline-none"
+            >
+              {Object.entries(ANIME_THEME_LABELS).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              Typing Transcript Language
+            </label>
+            <select
+              value={transcriptLanguage}
+              onChange={(e) => setTranscriptLanguage(e.target.value as TranscriptLanguage)}
+              disabled={isProcessing}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-surface-cardDark text-slate-900 dark:text-slate-100 text-xs focus:ring-2 focus:ring-brand-500 focus:outline-none"
+            >
+              <option value="en">English Transcript (Recommended for English Typing)</option>
+              <option value="ja">Japanese Transcript</option>
+            </select>
+          </div>
+        </div>
+      )}
+
+      {/* Optional Movie / Show Content Title & Release Year */}
+      {category !== 'anime' && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="space-y-1 md:col-span-2">
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+              Movie / TV Show Title (Optional)
+            </label>
+            <input
+              type="text"
+              value={contentTitle}
+              onChange={(e) => setContentTitle(e.target.value)}
+              placeholder={
+                category === 'tv-shows'
+                  ? 'e.g. Severance, The Bear, Abbott Elementary'
+                  : 'e.g. Oppenheimer, The Holdovers, Dune: Part Two'
+              }
+              disabled={isProcessing}
+              className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-surface-cardDark text-slate-900 dark:text-slate-100 text-xs focus:ring-2 focus:ring-brand-500 focus:outline-none"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+              Release Year (Optional)
+            </label>
+            <input
+              type="number"
+              min={1950}
+              max={2030}
+              value={releaseYear}
+              onChange={(e) => setReleaseYear(e.target.value)}
+              placeholder="e.g. 2024"
+              disabled={isProcessing}
+              className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-surface-cardDark text-slate-900 dark:text-slate-100 text-xs focus:ring-2 focus:ring-brand-500 focus:outline-none"
+            />
+          </div>
+        </div>
+      )}
 
       {/* Optional Description */}
       <div className="space-y-1">
@@ -615,6 +861,49 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
       {/* Mode A: AI Automatic Speech-to-Text Workflow */}
       {transcriptionMethod === 'ai' && (
         <div className="space-y-4 pt-2">
+          {/* Explicit ASR Configuration Warning when backend credentials are missing */}
+          {asrStatus && asrStatus.asr.configured === false && (
+            <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h4 className="text-sm font-bold text-amber-800 dark:text-amber-300">
+                  Real Speech-to-Text Credentials Missing on Server
+                </h4>
+                <p className="text-xs text-amber-700 dark:text-amber-400">
+                  Automatic AI transcription requires a valid{' '}
+                  <code className="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-900/60 font-mono">
+                    GEMINI_API_KEY
+                  </code>
+                  ,{' '}
+                  <code className="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-900/60 font-mono">
+                    OPENAI_API_KEY
+                  </code>
+                  , or{' '}
+                  <code className="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-900/60 font-mono">
+                    GROQ_API_KEY
+                  </code>{' '}
+                  configured in <code className="font-mono">server/.env</code>. Mock placeholder sentences have been disabled. You can configure a backend key and restart the server, or use <strong>Attach Subtitles (SRT / VTT)</strong> above.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {asrStatus && asrStatus.asr.configured && (
+            <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>
+                Active Speech Recognition: <strong>{asrStatus.asr.activeProvider}</strong>
+                {asrStatus.asr.model ? ` (${asrStatus.asr.model})` : ''}
+              </span>
+            </div>
+          )}
+
+          {asrStatusError && (
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/50 text-xs text-rose-600 dark:text-rose-400">
+              {asrStatusError}
+            </div>
+          )}
+
           {/* Progress / Status Display during upload & transcription */}
           {isProcessing && (
             <div className="p-5 rounded-2xl bg-brand-50/60 dark:bg-brand-950/40 border border-brand-200 dark:border-brand-800 space-y-3 animate-fadeIn">
@@ -624,7 +913,7 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
                   {processingStage === 'uploading' && <span>Uploading video to server ({uploadPercent}%)...</span>}
                   {processingStage === 'extracting' && <span>Extracting original audio track via native FFmpeg...</span>}
                   {processingStage === 'transcribing' && (
-                    <span>Whisper ASR converting speech to timestamped text...</span>
+                    <span>AI Speech Recognition converting speech to timestamped text...</span>
                   )}
                 </div>
 

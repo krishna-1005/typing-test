@@ -1,119 +1,123 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Menu, Compass, Sparkles, Activity } from 'lucide-react';
+import { Menu, Sparkles, User, Compass } from 'lucide-react';
 import { ThemeToggle } from '../common/ThemeToggle';
+import { VocaLearnLogo } from '../common/VocaLearnLogo';
+import { AuthModal } from '../common/AuthModal';
 import { useGuide } from '../../context/GuideContext';
-import type { ApiHealthResponse } from '../../types';
+import { loadLearnerProfile, type LearnerProfile } from '../../services/userProfileService';
 
 interface NavbarProps {
-  onToggleMobileSidebar: () => void;
-  health: ApiHealthResponse | null;
-  healthLoading: boolean;
+  onToggleSidebar: () => void;
+  apiStatus: 'online' | 'offline' | 'checking';
 }
 
-export const Navbar: React.FC<NavbarProps> = ({
-  onToggleMobileSidebar,
-  health,
-  healthLoading,
-}) => {
+export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, apiStatus }) => {
   const { toggleGuide, completedStepsCount, steps } = useGuide();
+  const totalSteps = steps.length;
+  const completedSteps = completedStepsCount;
+  const [profile, setProfile] = useState<LearnerProfile>(() => loadLearnerProfile());
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-30 w-full bg-white/80 dark:bg-surface-darker/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 transition-colors">
-      <div className="px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-        {/* Left: Mobile hamburger & Logo */}
+    <>
+      <header className="sticky top-0 z-30 h-16 bg-white/85 dark:bg-surface-darker/85 backdrop-blur-xl border-b border-zinc-200/80 dark:border-white/[0.07] px-4 lg:px-6 flex items-center justify-between transition-colors">
+        {/* Left: Mobile Sidebar Trigger + Brand */}
         <div className="flex items-center gap-3">
           <button
-            onClick={onToggleMobileSidebar}
             type="button"
-            className="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden"
+            onClick={onToggleSidebar}
+            className="lg:hidden p-2 rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/[0.06] transition-colors"
             aria-label="Toggle navigation menu"
           >
             <Menu className="w-5 h-5" />
           </button>
 
-          <Link to="/dashboard" className="flex items-center gap-2.5 group">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-brand-600 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-brand-500/25 group-hover:scale-105 transition-transform">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-extrabold text-xl tracking-tight text-slate-900 dark:text-white">
-                  Voca<span className="text-brand-600 dark:text-brand-400">Learn</span>
-                </span>
-                <span className="hidden md:inline-flex text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-brand-100 dark:bg-brand-950/80 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800">
-                  SaaS v1.0
-                </span>
-              </div>
-              <p className="hidden xl:block text-[11px] font-medium text-slate-400 dark:text-slate-400 leading-tight">
-                Learn English. Listen Better. Type Faster.
-              </p>
-            </div>
+          <Link to="/" className="group focus:outline-none">
+            <VocaLearnLogo size="md" showTagline />
           </Link>
         </div>
 
-        {/* Center: Live Server Health status */}
-        <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/60 text-xs">
-          <div className="flex items-center gap-1.5 font-medium">
+        {/* Right: Engine status pill + Guide Me + Theme Toggle + Workspace profile */}
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          {/* API Engine Status */}
+          <div
+            className={`hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] font-medium border transition-colors ${
+              apiStatus === 'online'
+                ? 'bg-emerald-500/[0.07] text-emerald-700 border-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/20'
+                : apiStatus === 'offline'
+                  ? 'bg-rose-500/[0.07] text-rose-700 border-rose-500/20 dark:text-rose-300'
+                  : 'bg-zinc-100 text-zinc-600 border-zinc-200 dark:bg-white/[0.04] dark:text-zinc-400 dark:border-white/[0.08]'
+            }`}
+            title="ASR & Video Processing Engine Status"
+          >
             <span
-              className={`w-2 h-2 rounded-full ${
-                healthLoading
-                  ? 'bg-amber-400 animate-ping'
-                  : health?.status === 'healthy'
-                  ? 'bg-emerald-500 shadow-sm shadow-emerald-500/50'
-                  : 'bg-rose-500'
+              className={`w-1.5 h-1.5 rounded-full ${
+                apiStatus === 'online'
+                  ? 'bg-emerald-500'
+                  : apiStatus === 'offline'
+                    ? 'bg-rose-500'
+                    : 'bg-amber-400 animate-pulse'
               }`}
             />
-            <Activity className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-            <span className="text-slate-700 dark:text-slate-200">
-              API Engine:
-            </span>
-            <span
-              className={`font-semibold ${
-                healthLoading
-                  ? 'text-amber-500'
-                  : health?.status === 'healthy'
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : 'text-rose-500'
-              }`}
-            >
-              {healthLoading ? 'Connecting...' : health?.status === 'healthy' ? 'Online' : 'Offline'}
+            <span>
+              {apiStatus === 'online'
+                ? 'Engine Ready'
+                : apiStatus === 'offline'
+                  ? 'Engine Offline'
+                  : 'Checking Engine'}
             </span>
           </div>
-          {health && (
-            <span className="text-[11px] text-slate-400 font-mono pl-1 border-l border-slate-300 dark:border-slate-700">
-              v{health.version}
-            </span>
-          )}
-        </div>
 
-        {/* Right Actions */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          {/* Guide Me Button */}
+          {/* Guide Me Trigger */}
           <button
-            onClick={toggleGuide}
             type="button"
-            className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-brand-50 hover:bg-brand-100 text-brand-700 dark:bg-brand-950/60 dark:hover:bg-brand-900/60 dark:text-brand-300 border border-brand-200 dark:border-brand-800 transition-all shadow-sm"
-            title="Open Step-by-Step Platform Guide"
+            onClick={toggleGuide}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border border-zinc-200/90 dark:border-white/[0.09] bg-zinc-50 dark:bg-white/[0.04] text-zinc-700 dark:text-zinc-200 hover:border-brand-500/40 hover:text-brand-700 dark:hover:text-brand-300 transition-all"
+            title="Open Guided Onboarding & Architecture Review"
           >
-            <Compass className="w-4 h-4 text-brand-600 dark:text-brand-400" />
+            <Compass className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
             <span className="hidden sm:inline">Guide Me</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[11px] bg-brand-200 dark:bg-brand-900 text-brand-800 dark:text-brand-200 font-mono">
-              {completedStepsCount}/{steps.length}
+            <span className="px-1.5 py-0.5 text-[10px] font-mono tabular-nums rounded-md bg-brand-600 text-white">
+              {completedSteps}/{totalSteps}
             </span>
           </button>
 
           {/* Theme Switcher */}
           <ThemeToggle />
 
-          {/* User profile avatar placeholder */}
-          <div className="flex items-center gap-2 pl-2 border-l border-slate-200 dark:border-slate-800">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white font-bold text-sm shadow-sm ring-2 ring-white dark:ring-slate-900">
-              VL
-            </div>
-          </div>
+          {/* User Profile / Workspace Button */}
+          <button
+            type="button"
+            onClick={() => setIsAuthOpen(true)}
+            className="inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-xl border border-zinc-200/80 dark:border-white/[0.08] bg-white dark:bg-white/[0.03] hover:border-zinc-300 dark:hover:border-white/[0.15] transition-colors"
+            title={profile.isSignedIn ? `Workspace: ${profile.name}` : 'Personalize workspace'}
+          >
+            <span className="w-7 h-7 rounded-lg bg-brand-600/15 dark:bg-brand-500/20 text-brand-700 dark:text-brand-300 flex items-center justify-center">
+              {profile.isSignedIn ? (
+                <span className="text-xs font-bold uppercase">
+                  {profile.name.slice(0, 1)}
+                </span>
+              ) : (
+                <User className="w-3.5 h-3.5" />
+              )}
+            </span>
+            <span className="hidden md:inline text-xs font-medium text-zinc-700 dark:text-zinc-300 max-w-[96px] truncate">
+              {profile.isSignedIn ? profile.name : 'Workspace'}
+            </span>
+            {!profile.isSignedIn && (
+              <Sparkles className="hidden md:inline w-3 h-3 text-brand-500" />
+            )}
+          </button>
         </div>
-      </div>
-    </header>
+      </header>
+
+      <AuthModal
+        isOpen={isAuthOpen}
+        initialMode={profile.isSignedIn ? 'signin' : 'signup'}
+        onClose={() => setIsAuthOpen(false)}
+        onSuccess={(updated) => setProfile(updated)}
+      />
+    </>
   );
 };

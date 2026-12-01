@@ -1,35 +1,45 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Sparkles, ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Video } from 'lucide-react';
+import { VocaLearnLogo } from '../components/common/VocaLearnLogo';
 
 export const NotFoundPage: React.FC = () => {
   return (
-    <div className="min-h-screen bg-surface-light dark:bg-surface-darker text-slate-900 dark:text-slate-100 flex flex-col items-center justify-center p-6 text-center">
-      <div className="w-16 h-16 rounded-2xl bg-brand-50 dark:bg-brand-950 text-brand-600 dark:text-brand-400 flex items-center justify-center mb-6 shadow-md shadow-brand-500/10">
-        <Sparkles className="w-8 h-8" />
-      </div>
+    <div className="min-h-screen bg-surface-light dark:bg-surface-darker flex flex-col items-center justify-center px-4 text-center">
+      <div className="max-w-md space-y-6">
+        <div className="flex justify-center">
+          <VocaLearnLogo size="lg" />
+        </div>
 
-      <h1 className="text-4xl font-extrabold tracking-tight">404 — Page Not Found</h1>
-      <p className="mt-3 text-sm text-slate-500 dark:text-slate-400 max-w-md">
-        The destination you are looking for does not exist or may have been reorganized in the VocaLearn platform.
-      </p>
+        <div className="space-y-2">
+          <p className="text-xs font-mono font-semibold uppercase tracking-[0.16em] text-brand-600 dark:text-brand-400">
+            Error 404
+          </p>
+          <h1 className="text-3xl font-bold tracking-tight text-zinc-950 dark:text-white">
+            Page not found
+          </h1>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+            The route you requested isn&apos;t available in VocaLearn Studio. Jump back to your dashboard or launch Video Practice.
+          </p>
+        </div>
 
-      <div className="mt-8 flex items-center gap-4">
-        <Link
-          to="/dashboard"
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-semibold text-sm shadow-md transition-all"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to Dashboard
-        </Link>
-        <Link
-          to="/"
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 text-sm font-medium transition-colors"
-        >
-          Landing Page
-        </Link>
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+          <Link
+            to="/dashboard"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/[0.12] bg-white dark:bg-white/[0.04] text-zinc-900 dark:text-white text-xs font-semibold hover:bg-zinc-50 dark:hover:bg-white/[0.08] transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Return to Dashboard
+          </Link>
+          <Link
+            to="/practice/video"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold transition-colors"
+          >
+            <Video className="w-3.5 h-3.5" />
+            Open Video Practice
+          </Link>
+        </div>
       </div>
     </div>
   );
 };
-

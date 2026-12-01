@@ -2,75 +2,71 @@ import React, { useState, useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Navbar } from './Navbar';
 import { Sidebar } from './Sidebar';
-import { GuideDrawer } from './GuideDrawer';
 import { Footer } from './Footer';
+import { GuideDrawer } from './GuideDrawer';
 import { healthService } from '../../services/healthService';
-import type { ApiHealthResponse } from '../../types';
-import { useGuide } from '../../context/GuideContext';
 
 export const AppLayout: React.FC = () => {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [health, setHealth] = useState<ApiHealthResponse | null>(null);
-  const [healthLoading, setHealthLoading] = useState(true);
-  const { markVisited } = useGuide();
+  const [apiStatus, setApiStatus] = useState<'online' | 'offline' | 'checking'>('checking');
   const location = useLocation();
+  const isVideoStudioRoute = location.pathname.startsWith('/practice/video');
 
-  // Automatically mark visited route on location change
   useEffect(() => {
-    markVisited(location.pathname);
-  }, [location.pathname, markVisited]);
-
-  // Initial and periodic health check
-  useEffect(() => {
-    let isMounted = true;
-
+    let mounted = true;
     const checkHealth = async () => {
       try {
-        const data = await healthService.getHealth();
-        if (isMounted) {
-          setHealth(data);
-          setHealthLoading(false);
-        }
-      } catch (err) {
-        if (isMounted) {
-          console.warn('Backend API connection check failed:', err);
-          setHealth(null);
-          setHealthLoading(false);
-        }
+        await healthService.getHealth();
+        if (mounted) setApiStatus('online');
+      } catch {
+        if (mounted) setApiStatus('offline');
       }
     };
 
     checkHealth();
-    const interval = setInterval(checkHealth, 30000); // Poll every 30 seconds
-
+    const interval = setInterval(checkHealth, 30000);
     return () => {
-      isMounted = false;
+      mounted = false;
       clearInterval(interval);
     };
   }, []);
 
   return (
-    <div className="min-h-screen flex flex-col bg-surface-light dark:bg-surface-darker text-slate-900 dark:text-slate-100 transition-colors">
+    <div
+      className={`${
+        isVideoStudioRoute ? 'min-h-[100dvh] md:h-[100dvh] md:overflow-hidden' : 'min-h-screen'
+      } flex flex-col bg-surface-light dark:bg-surface-darker text-zinc-950 dark:text-zinc-100 transition-colors`}
+    >
       <Navbar
-        onToggleMobileSidebar={() => setMobileSidebarOpen((prev) => !prev)}
-        health={health}
-        healthLoading={healthLoading}
+        onToggleSidebar={() => setMobileSidebarOpen((prev) => !prev)}
+        apiStatus={apiStatus}
       />
 
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex flex-1 min-h-0">
         <Sidebar
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
         />
 
-        <main className="flex-1 overflow-y-auto flex flex-col justify-between">
-          <div className="px-4 sm:px-6 lg:px-8 py-6 max-w-7xl w-full mx-auto">
+        <div
+          className={`flex-1 flex flex-col min-w-0 ${
+            isVideoStudioRoute ? 'min-h-0 md:overflow-y-auto' : ''
+          }`}
+        >
+          <main
+            className={`flex-1 w-full mx-auto animate-fadeSlideUp ${
+              isVideoStudioRoute
+                ? 'p-2.5 sm:p-3.5 lg:px-5 lg:py-2.5 max-w-[1600px] md:min-h-0 flex flex-col'
+                : 'p-4 sm:p-6 lg:p-8 max-w-7xl'
+            }`}
+          >
             <Outlet />
-          </div>
-          <Footer />
-        </main>
+          </main>
+          {!isVideoStudioRoute && <Footer />}
+        </div>
       </div>
 
+      {/* Step-by-Step Guide & Review Drawer */}
       <GuideDrawer />
     </div>
   );
