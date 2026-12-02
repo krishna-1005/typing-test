@@ -13,7 +13,7 @@ export interface LearnerProfile {
   isSignedIn: boolean;
 }
 
-const DEFAULT_PROFILE: LearnerProfile = {
+export const DEFAULT_PROFILE: LearnerProfile = {
   name: 'Learner',
   email: '',
   dailyGoalMinutes: 15,

@@ -9,9 +9,12 @@ import { promisify } from 'util';
 import path from 'path';
 import fs from 'fs';
 import ffmpegPath from 'ffmpeg-static';
+import { config } from '../config/env';
 import type { BoundaryDetectionMethod, SubtitleSegment } from './speechToTextService';
 
 const execFileAsync = promisify(execFile);
+const FFMPEG_TIMEOUT_MS = 120_000;
+const FFMPEG_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
 
 export interface AudioRangeOptions {
   startSec?: number;
@@ -601,15 +604,49 @@ export function findAcousticSegmentPlaybackEnds(
   }));
 }
 
+export interface FfmpegAvailabilityStatus {
+  available: boolean;
+  binaryPath: string;
+  error?: string;
+}
+
 export class AudioExtractionService {
   private binaryPath: string;
+  private cachedAvailability: FfmpegAvailabilityStatus | null = null;
 
   constructor(binaryPathOverride?: string) {
-    this.binaryPath = binaryPathOverride || (ffmpegPath as unknown as string) || 'ffmpeg';
+    this.binaryPath =
+      binaryPathOverride || config.ffmpegPath || (ffmpegPath as unknown as string) || 'ffmpeg';
   }
 
   /**
-   * Probes video file to inspect streams and check if an audio track exists.
+   * Verifies FFmpeg binary presence and execution permissions cleanly.
+   */
+  public async checkAvailability(): Promise<FfmpegAvailabilityStatus> {
+    if (this.cachedAvailability) {
+      return this.cachedAvailability;
+    }
+
+    try {
+      await execFileAsync(this.binaryPath, ['-version'], {
+        timeout: 5000,
+        maxBuffer: 1024 * 1024,
+      });
+      this.cachedAvailability = { available: true, binaryPath: this.binaryPath };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.cachedAvailability = {
+        available: false,
+        binaryPath: this.binaryPath,
+        error: `FFMPEG_UNAVAILABLE: ${message}`,
+      };
+    }
+
+    return this.cachedAvailability;
+  }
+
+  /**
+   * Probes video file to inspect streams, check corruption, and verify an audio track exists.
    */
   public async probeMedia(videoPath: string): Promise<{ hasAudio: boolean; durationSeconds: number }> {
     if (!fs.existsSync(videoPath)) {
@@ -617,11 +654,38 @@ export class AudioExtractionService {
     }
 
     try {
-      const { stderr } = await execFileAsync(this.binaryPath, ['-i', videoPath]).catch((err) => {
-        return err as { stdout: string; stderr: string };
-      });
+      let output = '';
+      let spawnErrorCode = '';
 
-      const output = stderr || '';
+      await execFileAsync(this.binaryPath, ['-i', videoPath], {
+        timeout: FFMPEG_TIMEOUT_MS,
+        maxBuffer: FFMPEG_MAX_BUFFER_BYTES,
+      }).then(
+        (res) => {
+          output = res.stderr || '';
+        },
+        (err: NodeJS.ErrnoException & { stderr?: string }) => {
+          spawnErrorCode = err?.code || '';
+          output = err?.stderr || '';
+          if (spawnErrorCode === 'ENOENT' || spawnErrorCode === 'EACCES') {
+            throw new Error(
+              `FFMPEG_UNAVAILABLE: FFmpeg binary is not accessible on the server (${spawnErrorCode}).`
+            );
+          }
+        }
+      );
+
+      const hasAnyStream = /Stream #\d+:\d+/.test(output);
+      const isCorruptContainer =
+        /Invalid data found when processing input|moov atom not found|Error opening input/i.test(
+          output
+        );
+      if (isCorruptContainer || !hasAnyStream) {
+        throw new Error(
+          'INVALID_MEDIA_FILE: Uploaded file is corrupted, truncated, or not a valid video container.'
+        );
+      }
+
       const hasAudio = /Stream #\d+:\d+(?:\[[^\]]+\])?(?:\([^)]+\))?: Audio:/.test(output);
 
       let durationSeconds = 0;
@@ -636,6 +700,12 @@ export class AudioExtractionService {
       return { hasAudio, durationSeconds };
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
+      if (
+        message.includes('FFMPEG_UNAVAILABLE') ||
+        message.includes('INVALID_MEDIA_FILE')
+      ) {
+        throw err;
+      }
       throw new Error(`MEDIA_PROBE_ERROR: Failed to inspect video file: ${message}`);
     }
   }
@@ -647,15 +717,14 @@ export class AudioExtractionService {
     audioPath: string
   ): Promise<{ meanVolumeDb: number | null; maxVolumeDb: number | null }> {
     const nullTarget = process.platform === 'win32' ? 'NUL' : '/dev/null';
-    const { stderr } = await execFileAsync(this.binaryPath, [
-      '-i',
-      audioPath,
-      '-af',
-      'volumedetect',
-      '-f',
-      'null',
-      nullTarget,
-    ]).catch((err) => {
+    const { stderr } = await execFileAsync(
+      this.binaryPath,
+      ['-i', audioPath, '-af', 'volumedetect', '-f', 'null', nullTarget],
+      {
+        timeout: FFMPEG_TIMEOUT_MS,
+        maxBuffer: FFMPEG_MAX_BUFFER_BYTES,
+      }
+    ).catch((err) => {
       return err as { stdout: string; stderr: string };
     });
 
@@ -734,7 +803,10 @@ export class AudioExtractionService {
         '-y'
       );
 
-      await execFileAsync(this.binaryPath, ffmpegArgs);
+      await execFileAsync(this.binaryPath, ffmpegArgs, {
+        timeout: FFMPEG_TIMEOUT_MS,
+        maxBuffer: FFMPEG_MAX_BUFFER_BYTES,
+      });
     };
 
     try {
@@ -781,7 +853,12 @@ export class AudioExtractionService {
         }
       }
       const message = err instanceof Error ? err.message : String(err);
-      if (message.includes('SILENT_AUDIO_STREAM') || message.includes('NO_AUDIO_STREAM')) {
+      if (
+        message.includes('SILENT_AUDIO_STREAM') ||
+        message.includes('NO_AUDIO_STREAM') ||
+        message.includes('INVALID_MEDIA_FILE') ||
+        message.includes('FFMPEG_UNAVAILABLE')
+      ) {
         throw err;
       }
       throw new Error(`AUDIO_EXTRACTION_FAILED: Failed to extract audio track: ${message}`);
@@ -818,7 +895,7 @@ export class AudioExtractionService {
       execFile(
         this.binaryPath,
         args,
-        { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 },
+        { encoding: 'buffer', timeout: 60_000, maxBuffer: 64 * 1024 * 1024 },
         (err, stdout) => {
           if (err) {
             reject(err);

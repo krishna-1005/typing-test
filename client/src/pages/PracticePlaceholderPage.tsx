@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useLocation, Link } from 'react-router-dom';
+import { useLocation, Link, useNavigate } from 'react-router-dom';
 import {
   ResponsiveContainer,
   BarChart,
@@ -26,18 +26,24 @@ import {
   Clock,
   Target,
   Zap,
+  Shield,
+  LogOut,
+  Loader2,
 } from 'lucide-react';
 import { Badge } from '../components/common/Badge';
 import { StatCard } from '../components/common/StatCard';
 import { ThemeToggle } from '../components/common/ThemeToggle';
 import {
   clearSessionHistory,
+  computeDashboardAnalyticsFromSessions,
   getDashboardAnalytics,
+  serverSessionsToStored,
 } from '../services/sessionHistoryService';
 import {
   loadLearnerProfile,
   saveLearnerProfile,
 } from '../services/userProfileService';
+import { useAuth } from '../context/AuthContext';
 
 interface FutureModuleInfo {
   title: string;
@@ -131,28 +137,129 @@ const UPCOMING_MODULES: Record<string, FutureModuleInfo> = {
 
 export const PracticePlaceholderPage: React.FC = () => {
   const location = useLocation();
+  const navigate = useNavigate();
   const path = location.pathname;
+  const {
+    user,
+    isAuthenticated,
+    isAdmin,
+    learningData,
+    sessions: serverSessions,
+    updateProfile,
+    logout,
+  } = useAuth();
 
   const [profile, setProfile] = useState(() => loadLearnerProfile());
-  const [nameInput, setNameInput] = useState(profile.name);
-  const [emailInput, setEmailInput] = useState(profile.email);
-  const [goalInput, setGoalInput] = useState(profile.dailyGoalMinutes);
-  const [targetWpmInput, setTargetWpmInput] = useState(profile.targetWpm);
+  const [nameDraft, setNameDraft] = useState<string | undefined>(undefined);
+  const [emailDraft, setEmailDraft] = useState<string | undefined>(undefined);
+  const [avatarDraft, setAvatarDraft] = useState<string | undefined>(undefined);
+  const [goalDraft, setGoalDraft] = useState<number | undefined>(undefined);
+  const [targetWpmDraft, setTargetWpmDraft] = useState<number | undefined>(undefined);
+
+  const nameInput = nameDraft ?? (isAuthenticated && user ? user.name : profile.name);
+  const emailInput = emailDraft ?? (isAuthenticated && user ? user.email : profile.email);
+  const avatarInput = avatarDraft ?? (isAuthenticated && user ? user.avatar || '' : '');
+  const goalInput =
+    goalDraft ?? (isAuthenticated && learningData ? learningData.preferences.dailyGoalMinutes : profile.dailyGoalMinutes);
+  const targetWpmInput =
+    targetWpmDraft ?? (isAuthenticated && learningData ? learningData.preferences.targetWpm : profile.targetWpm);
+
+  const setNameInput = setNameDraft;
+  const setEmailInput = setEmailDraft;
+  const setAvatarInput = setAvatarDraft;
+  const setGoalInput = setGoalDraft;
+  const setTargetWpmInput = setTargetWpmDraft;
+
   const [savedToast, setSavedToast] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
 
   const analytics = useMemo(() => {
     void historyVersion;
+    if (isAuthenticated && learningData) {
+      const base = computeDashboardAnalyticsFromSessions(
+        serverSessionsToStored(serverSessions),
+        learningData.preferences.dailyGoalMinutes || 15
+      );
+      return {
+        ...base,
+        totalSessions: Math.max(base.totalSessions, learningData.totalPracticeSessions),
+        totalSentencesCompleted: Math.max(
+          base.totalSentencesCompleted,
+          learningData.totalSentencesCompleted
+        ),
+        averageWpm:
+          learningData.totalPracticeSessions > 0 ? learningData.averageWpm : base.averageWpm,
+        bestWpm: learningData.totalPracticeSessions > 0 ? learningData.bestWpm : base.bestWpm,
+        averageAccuracy:
+          learningData.averageAccuracy !== null
+            ? learningData.averageAccuracy
+            : base.averageAccuracy,
+      };
+    }
     return getDashboardAnalytics(profile.dailyGoalMinutes);
-  }, [profile.dailyGoalMinutes, historyVersion]);
+  }, [isAuthenticated, learningData, serverSessions, profile.dailyGoalMinutes, historyVersion]);
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedName = nameInput.trim();
+    if (trimmedName.length < 2) {
+      setFormError('Display name must be at least 2 characters.');
+      return;
+    }
+
+    const parsedGoal = Number(goalInput);
+    if (!Number.isFinite(parsedGoal) || parsedGoal < 5 || parsedGoal > 180) {
+      setFormError('Daily goal must be between 5 and 180 minutes.');
+      return;
+    }
+    const parsedWpm = Number(targetWpmInput);
+    if (!Number.isFinite(parsedWpm) || parsedWpm < 20 || parsedWpm > 180) {
+      setFormError('Target speed must be between 20 and 180 WPM.');
+      return;
+    }
+
+    const trimmedAvatar = avatarInput.trim();
+    if (trimmedAvatar && !/^https?:\/\//i.test(trimmedAvatar)) {
+      setFormError('Avatar URL must start with http:// or https://');
+      return;
+    }
+
+    if (isAuthenticated && user) {
+      setFormError(null);
+      setSavingProfile(true);
+      try {
+        await updateProfile({
+          name: trimmedName,
+          avatar: trimmedAvatar || undefined,
+          preferences: {
+            dailyGoalMinutes: Math.round(parsedGoal),
+            targetWpm: Math.round(parsedWpm),
+          },
+        });
+        setSavedToast(true);
+        setTimeout(() => setSavedToast(false), 2500);
+      } catch (err) {
+        setFormError(err instanceof Error ? err.message : 'Unable to update account settings.');
+      } finally {
+        setSavingProfile(false);
+      }
+      return;
+    }
+
+    const trimmedEmail = emailInput.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setFormError('Please enter a valid email address or leave it empty.');
+      return;
+    }
+
+    setFormError(null);
     const updated = saveLearnerProfile({
-      name: nameInput.trim() || 'Learner',
-      email: emailInput.trim(),
-      dailyGoalMinutes: Number(goalInput) || 15,
-      targetWpm: Number(targetWpmInput) || 60,
+      name: trimmedName || 'Learner',
+      email: trimmedEmail,
+      dailyGoalMinutes: Math.round(parsedGoal),
+      targetWpm: Math.round(parsedWpm),
       isSignedIn: true,
     });
     setProfile(updated);
@@ -179,12 +286,14 @@ export const PracticePlaceholderPage: React.FC = () => {
               Session History & Metrics
             </h1>
             <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-              Every completed lesson is stored locally with deterministic Gross/Net WPM and word accuracy.
+              {isAuthenticated
+                ? 'Stored locally in this browser for your signed-in account with deterministic Gross/Net WPM and word accuracy.'
+                : 'Every completed lesson is stored locally with deterministic Gross/Net WPM and word accuracy.'}
             </p>
           </div>
 
           <div className="flex items-center gap-2.5">
-            {hasSessions && (
+            {hasSessions && !isAuthenticated && (
               <button
                 type="button"
                 onClick={handleClearHistory}
@@ -329,8 +438,8 @@ export const PracticePlaceholderPage: React.FC = () => {
       <div className="max-w-3xl space-y-6">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <Badge variant="neutral" size="sm" className="mb-2">
-              Local Workspace
+            <Badge variant={isAuthenticated ? 'brand' : 'neutral'} size="sm" className="mb-2">
+              {isAuthenticated ? 'Authenticated Account' : 'Local Guest Workspace'}
             </Badge>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950 dark:text-white flex items-center gap-2.5">
               {isSettings ? (
@@ -341,7 +450,9 @@ export const PracticePlaceholderPage: React.FC = () => {
               <span>{isSettings ? 'Workspace Settings' : 'Learner Profile'}</span>
             </h1>
             <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-              Manage your local workspace preferences, daily listening target, and interface appearance.
+              {isAuthenticated
+                ? 'Manage your VocaLearn profile details, daily listening target, and interface appearance.'
+                : 'Manage your local workspace preferences, daily listening target, and interface appearance.'}
             </p>
           </div>
           <Link
@@ -351,6 +462,77 @@ export const PracticePlaceholderPage: React.FC = () => {
             <ArrowLeft className="w-3.5 h-3.5" /> Dashboard
           </Link>
         </div>
+
+        {isAuthenticated && user ? (
+          <div className="bg-white dark:bg-surface-cardDark rounded-2xl p-5 border border-zinc-200/80 dark:border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              {user.avatar ? (
+                <img
+                  src={user.avatar}
+                  alt={user.name}
+                  referrerPolicy="no-referrer"
+                  className="w-12 h-12 rounded-2xl object-cover border border-zinc-200 dark:border-white/10"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-2xl bg-brand-600/15 text-brand-700 dark:text-brand-300 flex items-center justify-center font-bold text-lg uppercase">
+                  {user.name.slice(0, 1)}
+                </div>
+              )}
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-zinc-950 dark:text-white">{user.name}</span>
+                  <span className="text-[11px] font-semibold uppercase px-2 py-0.5 rounded-full bg-brand-500/10 text-brand-700 dark:text-brand-300">
+                    {user.role}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{user.email}</p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && (
+                <Link
+                  to="/admin"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-violet-500/30 bg-violet-500/10 text-xs font-semibold text-violet-700 dark:text-violet-300 hover:bg-violet-500/20"
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  <span>Admin Panel</span>
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  await logout();
+                  navigate('/', { replace: true });
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-500/30 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="bg-violet-50 dark:bg-violet-500/10 rounded-2xl p-4 border border-violet-200 dark:border-violet-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-violet-900 dark:text-violet-200">
+              Sign in or register via Firebase Authentication to track per-account demo stats and activity in this browser.
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <Link
+                to="/login"
+                className="px-3.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-violet-300 dark:border-violet-500/30 text-xs font-semibold text-violet-700 dark:text-violet-300"
+              >
+                Login
+              </Link>
+              <Link
+                to="/register"
+                className="px-3.5 py-1.5 rounded-xl bg-violet-600 text-white text-xs font-semibold hover:bg-violet-500"
+              >
+                Get Started
+              </Link>
+            </div>
+          </div>
+        )}
 
         <div className="bg-white dark:bg-surface-cardDark rounded-2xl p-6 border border-zinc-200/80 dark:border-white/[0.08] space-y-6">
           <div className="flex items-center justify-between pb-5 border-b border-zinc-200/70 dark:border-white/[0.07]">
@@ -378,16 +560,31 @@ export const PracticePlaceholderPage: React.FC = () => {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
-                  Email (Optional)
+                  {isAuthenticated ? 'Account Email' : 'Email (Optional)'}
                 </label>
                 <input
                   type="email"
                   value={emailInput}
+                  disabled={isAuthenticated}
                   onChange={(e) => setEmailInput(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-zinc-50 dark:bg-surface-dark border border-zinc-200 dark:border-white/[0.1] text-zinc-950 dark:text-white focus:border-brand-500 focus:outline-none"
+                  className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-zinc-50 dark:bg-surface-dark border border-zinc-200 dark:border-white/[0.1] text-zinc-950 dark:text-white disabled:opacity-60 focus:border-brand-500 focus:outline-none"
                 />
               </div>
+              {isAuthenticated && (
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                    Avatar Image URL (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={avatarInput}
+                    onChange={(e) => setAvatarInput(e.target.value)}
+                    placeholder="https://example.com/avatar.png"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-zinc-50 dark:bg-surface-dark border border-zinc-200 dark:border-white/[0.1] text-zinc-950 dark:text-white focus:border-brand-500 focus:outline-none"
+                  />
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
                   Daily Goal (Minutes)
@@ -416,20 +613,33 @@ export const PracticePlaceholderPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="pt-2 flex items-center justify-between gap-4">
-              {savedToast ? (
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-4">
+              {formError ? (
+                <span role="alert" className="text-xs font-medium text-rose-500">
+                  {formError}
+                </span>
+              ) : savedToast ? (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  <Check className="w-4 h-4" /> Preferences saved locally
+                  <Check className="w-4 h-4" />
+                  {isAuthenticated
+                    ? 'Account preferences saved locally'
+                    : 'Preferences saved locally'}
                 </span>
               ) : (
-                <span className="text-xs text-zinc-400">Stored in browser localStorage</span>
+                <span className="text-xs text-zinc-400">
+                  {isAuthenticated
+                    ? 'Saved in this browser for your Firebase account'
+                    : 'Stored in browser localStorage'}
+                </span>
               )}
 
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold transition-colors"
+                disabled={savingProfile}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-xs font-semibold transition-colors"
               >
-                Save Preferences
+                {savingProfile && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Save Preferences</span>
               </button>
             </div>
           </form>

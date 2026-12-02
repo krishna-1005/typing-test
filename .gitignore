@@ -56,10 +56,15 @@ jspm_packages/
 
 # dotenv environment variable files
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+
+# Temporary uploaded media & audio extraction artifacts
+temp_uploads/
+server/temp_uploads/
+server/temp_audio_probe.mp3
+temp_audio_probe.mp3
+*_sample.mp4
 
 # Build outputs
 dist/

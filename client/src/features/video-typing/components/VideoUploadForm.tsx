@@ -9,7 +9,8 @@
  * - Clean error reporting for videos without audio tracks (NO_AUDIO_STREAM)
  */
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Upload,
   FileVideo,
@@ -23,6 +24,8 @@ import {
   RotateCcw,
   Languages,
   X,
+  Lock,
+  Trash2,
 } from 'lucide-react';
 import type {
   VideoLesson,
@@ -38,7 +41,18 @@ import { parseSrtOrVtt, parseManualTranscript } from '../utils/subtitleParser';
 import {
   transcribeService,
   type TranscribeStatusResponse,
+  type TranscribeUploadResponse,
 } from '../services/transcribeService';
+import {
+  claimPendingUploadForTranscription,
+  clearPendingUpload,
+  getPendingUpload,
+  resetPendingUploadStatus,
+  savePendingUpload,
+  type PendingUploadFormMetadata,
+  type PendingUploadRecord,
+} from '../services/pendingUploadService';
+import { useAuth } from '../../../context/AuthContext';
 
 export interface VideoUploadFormProps {
   onStartCustomPractice: (lesson: VideoLesson) => void;
@@ -62,8 +76,24 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
   defaultContentTitle = '',
   defaultReleaseYear,
 }) => {
-  // Workflow Mode: AI Automatic Transcription vs Manual/Subtitles
+  const { isAuthenticated } = useAuth();
+  const navigate = useNavigate();
   const [transcriptionMethod, setTranscriptionMethod] = useState<'ai' | 'subtitles'>('ai');
+
+  // Pending-upload redirect & session recovery state
+  const [pendingUpload, setPendingUpload] = useState<PendingUploadRecord | null>(() =>
+    getPendingUpload()
+  );
+  const inFlightPendingIdRef = useRef<string | null>(null);
+
+  const redirectToLoginForUpload = useCallback(() => {
+    navigate('/login', {
+      state: {
+        from: '/practice/video?tab=upload',
+        reason: 'upload-auth-required',
+      },
+    });
+  }, [navigate]);
 
   // Form Inputs
   const [title, setTitle] = useState('');
@@ -299,8 +329,193 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
     setParsedSegments(segments);
   };
 
-  // Submit AI Speech Recognition Upload
+  const buildFormMetadata = useCallback(
+    (): PendingUploadFormMetadata => ({
+      title,
+      contentTitle,
+      releaseYear,
+      description,
+      category,
+      animeTitle,
+      animeTheme,
+      difficulty,
+      audioLanguage,
+      transcriptLanguage,
+      language,
+      useClipRange,
+      clipStartSec,
+      clipEndSec,
+    }),
+    [
+      title,
+      contentTitle,
+      releaseYear,
+      description,
+      category,
+      animeTitle,
+      animeTheme,
+      difficulty,
+      audioLanguage,
+      transcriptLanguage,
+      language,
+      useClipRange,
+      clipStartSec,
+      clipEndSec,
+    ]
+  );
+
+  const buildLessonFromTranscription = useCallback(
+    (result: TranscribeUploadResponse, meta: PendingUploadFormMetadata): VideoLesson => {
+      const parsedYear = parseInt(meta.releaseYear, 10);
+      return {
+        id: `upload-${Date.now()}`,
+        title: result.title || meta.title.trim() || 'Custom Upload Lesson',
+        contentTitle:
+          meta.category === 'anime'
+            ? meta.animeTitle.trim() || meta.contentTitle.trim() || undefined
+            : meta.contentTitle.trim() || undefined,
+        sceneTitle: meta.title.trim() || result.title || undefined,
+        releaseYear: Number.isFinite(parsedYear) ? parsedYear : undefined,
+        description:
+          meta.description.trim() ||
+          `Video transcript generated with ${result.provider}${result.model ? ` (${result.model})` : ''} (${result.segments.length} sentences).`,
+        category: meta.category,
+        difficulty: meta.difficulty,
+        audioLanguage: meta.audioLanguage,
+        transcriptLanguage: meta.transcriptLanguage,
+        ...(meta.category === 'anime'
+          ? {
+              animeTitle: meta.animeTitle.trim() || meta.contentTitle.trim() || undefined,
+              animeTheme: meta.animeTheme,
+            }
+          : {}),
+        isUserUpload: true,
+        deleteToken: result.deleteToken,
+        license: 'User Uploaded (Authorized Personal Practice)',
+        licenseStatus: 'user-uploaded',
+        videoUrl: result.videoUrl,
+        durationMs: result.durationMs || videoDurationMs,
+        clipStartMs: typeof result.clipStartMs === 'number' ? result.clipStartMs : undefined,
+        clipEndMs: typeof result.clipEndMs === 'number' ? result.clipEndMs : undefined,
+        segments: result.segments,
+        rawTranscript: result.rawText,
+        boundaryAligned: result.segments.some((s) => typeof s.playbackEndMs === 'number'),
+      };
+    },
+    [videoDurationMs]
+  );
+
+  const resumePendingTranscription = useCallback(
+    async (record: PendingUploadRecord) => {
+      if (inFlightPendingIdRef.current === record.pendingId) {
+        return;
+      }
+
+      const claimed = claimPendingUploadForTranscription(record.pendingId);
+      if (!claimed) {
+        return;
+      }
+
+      inFlightPendingIdRef.current = claimed.pendingId;
+      setPendingUpload(claimed);
+      setProcessingStage('transcribing');
+      setUploadPercent(100);
+      setProcessingError(null);
+
+      const { metaTitle } = { metaTitle: claimed.formMetadata.title || claimed.extracted.title };
+      if (!title && metaTitle) {
+        setTitle(metaTitle);
+      }
+
+      const { promise, cancel } = transcribeService.transcribeExtractedAudio(claimed.extracted, {
+        title: metaTitle,
+        language: claimed.formMetadata.language,
+        startSec: claimed.formMetadata.useClipRange ? claimed.formMetadata.clipStartSec : undefined,
+        endSec: claimed.formMetadata.useClipRange ? claimed.formMetadata.clipEndSec : undefined,
+        onStageChange: (stage) => {
+          setProcessingStage(stage);
+        },
+      });
+      cancelUploadRef.current = cancel;
+
+      try {
+        const result = await promise;
+        clearPendingUpload();
+        setPendingUpload(null);
+        setProcessingStage('completed');
+
+        const customLesson = buildLessonFromTranscription(result, claimed.formMetadata);
+        const providerLabel = result.model
+          ? `${result.provider} · ${result.model}`
+          : result.provider;
+
+        if (onReviewTranscript) {
+          onReviewTranscript(customLesson, providerLabel);
+        } else {
+          onStartCustomPractice(customLesson);
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('UPLOAD_EXPIRED')) {
+          clearPendingUpload();
+          setPendingUpload(null);
+        } else if (!msg.includes('cancelled by user')) {
+          resetPendingUploadStatus(claimed.pendingId);
+          setPendingUpload(getPendingUpload());
+        }
+        setProcessingStage('error');
+        setProcessingError(msg);
+      } finally {
+        cancelUploadRef.current = null;
+        inFlightPendingIdRef.current = null;
+      }
+    },
+    [buildLessonFromTranscription, onReviewTranscript, onStartCustomPractice, title]
+  );
+
+  // Resume pending uploaded clip cleanly after authentication via modal or /login -> /register redirect
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const pending = getPendingUpload();
+    if (
+      pending &&
+      pending.status === 'awaiting_auth' &&
+      inFlightPendingIdRef.current !== pending.pendingId
+    ) {
+      void resumePendingTranscription(pending);
+    }
+  }, [isAuthenticated, resumePendingTranscription]);
+
+  const handleDiscardPendingUpload = useCallback(async () => {
+    const current = getPendingUpload();
+    clearPendingUpload();
+    setPendingUpload(null);
+    setProcessingError(null);
+    setProcessingStage('idle');
+    if (current?.extracted?.videoUrl) {
+      try {
+        await transcribeService.deleteUploadedVideo(
+          current.extracted.videoUrl,
+          current.extracted.deleteToken
+        );
+      } catch {
+        // Best-effort cleanup of abandoned temp upload
+      }
+    }
+  }, []);
+
+  // Submit Video Upload -> Auth Gate (if Guest) -> AI Speech Recognition
   const handleStartAiTranscription = async () => {
+    // If an uploaded file is already waiting on auth/retry, avoid re-uploading unnecessarily
+    if (pendingUpload && pendingUpload.status === 'awaiting_auth') {
+      if (isAuthenticated) {
+        await resumePendingTranscription(pendingUpload);
+      } else {
+        redirectToLoginForUpload();
+      }
+      return;
+    }
+
     if (!videoFile) {
       setVideoError('Please select a video file first.');
       return;
@@ -310,61 +525,58 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
     setUploadPercent(0);
     setProcessingError(null);
 
-    const { promise, cancel } = transcribeService.uploadAndTranscribe(videoFile, {
-      title: title.trim() || videoFile.name,
-      language,
-      startSec: useClipRange ? clipStartSec : undefined,
-      endSec: useClipRange ? clipEndSec : undefined,
-      onProgress: (percent) => {
-        setUploadPercent(percent);
-      },
-      onStageChange: (stage) => {
-        setProcessingStage(stage);
-      },
-    });
+    const formMeta = buildFormMetadata();
+    const { promise: extractPromise, cancel: cancelExtract } =
+      transcribeService.uploadAndExtractVideo(videoFile, {
+        title: formMeta.title.trim() || videoFile.name,
+        language: formMeta.language,
+        startSec: formMeta.useClipRange ? formMeta.clipStartSec : undefined,
+        endSec: formMeta.useClipRange ? formMeta.clipEndSec : undefined,
+        onProgress: (percent) => {
+          setUploadPercent(percent);
+        },
+        onStageChange: (stage) => {
+          setProcessingStage(stage);
+        },
+      });
 
-    cancelUploadRef.current = cancel;
+    cancelUploadRef.current = cancelExtract;
 
     try {
-      // Audio extraction + Speech recognition stage
-      const result = await promise;
+      const extracted = await extractPromise;
+
+      // Authentication Redirect: preserve extracted upload and navigate directly to /login BEFORE transcription
+      if (!isAuthenticated) {
+        const saved = savePendingUpload({
+          fileName: videoFile.name,
+          fileSizeBytes: videoFile.size,
+          extracted,
+          formMetadata: formMeta,
+        });
+        setPendingUpload(saved);
+        setProcessingStage('idle');
+        cancelUploadRef.current = null;
+        redirectToLoginForUpload();
+        return;
+      }
+
+      // Authenticated user proceeds directly into Speech-to-Text without interruption
+      const { promise: recognizePromise, cancel: cancelRecognize } =
+        transcribeService.transcribeExtractedAudio(extracted, {
+          title: formMeta.title.trim() || extracted.title,
+          language: formMeta.language,
+          startSec: formMeta.useClipRange ? formMeta.clipStartSec : undefined,
+          endSec: formMeta.useClipRange ? formMeta.clipEndSec : undefined,
+          onStageChange: (stage) => {
+            setProcessingStage(stage);
+          },
+        });
+      cancelUploadRef.current = cancelRecognize;
+
+      const result = await recognizePromise;
       setProcessingStage('completed');
 
-      const parsedYear = parseInt(releaseYear, 10);
-      const customLesson: VideoLesson = {
-        id: `upload-${Date.now()}`,
-        title: result.title || title.trim() || 'Custom Upload Lesson',
-        contentTitle:
-          category === 'anime'
-            ? animeTitle.trim() || contentTitle.trim() || undefined
-            : contentTitle.trim() || undefined,
-        sceneTitle: title.trim() || result.title || undefined,
-        releaseYear: Number.isFinite(parsedYear) ? parsedYear : undefined,
-        description:
-          description.trim() ||
-          `Video transcript generated with ${result.provider}${result.model ? ` (${result.model})` : ''} (${result.segments.length} sentences).`,
-        category,
-        difficulty,
-        audioLanguage,
-        transcriptLanguage,
-        ...(category === 'anime'
-          ? {
-              animeTitle: animeTitle.trim() || contentTitle.trim() || undefined,
-              animeTheme,
-            }
-          : {}),
-        isUserUpload: true,
-        license: 'User Uploaded (Authorized Personal Practice)',
-        licenseStatus: 'user-uploaded',
-        videoUrl: result.videoUrl, // Streams via backend with HTTP 206 Range support!
-        durationMs: result.durationMs || videoDurationMs,
-        clipStartMs: typeof result.clipStartMs === 'number' ? result.clipStartMs : undefined,
-        clipEndMs: typeof result.clipEndMs === 'number' ? result.clipEndMs : undefined,
-        segments: result.segments,
-        rawTranscript: result.rawText,
-        boundaryAligned: result.segments.some((s) => typeof s.playbackEndMs === 'number'),
-      };
-
+      const customLesson = buildLessonFromTranscription(result, formMeta);
       const providerLabel = result.model ? `${result.provider} · ${result.model}` : result.provider;
       if (onReviewTranscript) {
         onReviewTranscript(customLesson, providerLabel);
@@ -451,15 +663,57 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
       <div className="border-b border-slate-100 dark:border-slate-800 pb-5">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-50 dark:bg-brand-950/60 text-brand-600 dark:text-brand-400 text-xs font-semibold uppercase tracking-wider mb-2">
           <Upload className="w-3.5 h-3.5" />
-          <span>Upload Custom English Video</span>
+          <span>Upload Video</span>
         </div>
         <h2 className="text-2xl font-extrabold text-slate-900 dark:text-slate-100">
-          Automatic Video-to-Transcript Practice
+          Turn Any Video Into Listening Practice
         </h2>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          Upload any English video. The system extracts its authentic audio, uses Whisper speech recognition to transcribe timestamped sentences, and lets you review them before typing.
+          Upload a video with spoken English dialogue. FFmpeg extracts its audio and Gemini Speech Recognition aligns every sentence for interactive typing practice.
         </p>
       </div>
+
+      {/* Preserved Pending Upload Banner (shown if guest closed auth gate cleanly) */}
+      {pendingUpload && pendingUpload.status === 'awaiting_auth' && !isProcessing && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-brand-50/70 dark:bg-brand-950/35 border border-brand-200 dark:border-brand-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-fadeIn">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-xl bg-brand-600/15 text-brand-600 dark:text-brand-400 shrink-0">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Your video is ready: {pendingUpload.extracted.title || pendingUpload.fileName}
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Upload succeeded and audio is preserved. Sign in or create a free account to generate its transcript without re-uploading.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                isAuthenticated
+                  ? void resumePendingTranscription(pendingUpload)
+                  : redirectToLoginForUpload()
+              }
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-semibold shadow-sm transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{isAuthenticated ? 'Continue Transcription' : 'Continue & Sign In'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDiscardPendingUpload()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-300 transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Discard</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Transcription Method Selector Tabs */}
       <div className="grid grid-cols-2 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
@@ -540,13 +794,19 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
                 </p>
               </div>
             ) : (
-              <div>
-                <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                  Drag and drop your video file here, or click to browse
-                </p>
-                <p className="text-xs text-slate-400 mt-1">
-                  Supports MP4, WebM, MOV with audible spoken English track
-                </p>
+              <div className="space-y-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                    Drag and drop your video file here
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    Supports MP4, WebM, MOV, and MKV with audible spoken English dialogue
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-semibold shadow-sm transition-colors">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Browse Files</span>
+                </span>
               </div>
             )}
           </label>
@@ -992,18 +1252,24 @@ export const VideoUploadForm: React.FC<VideoUploadFormProps> = ({
             <button
               type="button"
               onClick={handleStartAiTranscription}
-              disabled={!videoFile || isProcessing}
+              disabled={(!videoFile && !(pendingUpload && pendingUpload.status === 'awaiting_auth')) || isProcessing}
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold bg-brand-600 hover:bg-brand-500 text-white shadow-md transition-all disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {isProcessing ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Processing Audio...</span>
+                  <span>
+                    {processingStage === 'transcribing' ? 'Generating Transcript...' : 'Uploading Video...'}
+                  </span>
                 </>
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  <span>Extract Audio & Transcribe with AI</span>
+                  <span>
+                    {isAuthenticated
+                      ? 'Extract Audio & Transcribe with AI'
+                      : 'Upload Video & Continue'}
+                  </span>
                 </>
               )}
             </button>

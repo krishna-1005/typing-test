@@ -5,15 +5,27 @@
  */
 
 import { Router, Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
-import { config } from '../config/env';
+import { config, redactSecrets } from '../config/env';
 import { audioExtractionService } from '../services/audioExtractionService';
 import { speechToTextService, type SubtitleSegment } from '../services/speechToTextService';
 import { clipSegmentationService } from '../services/clipSegmentationService';
+import {
+  deleteUploadedMediaFiles,
+  generateUploadDeleteToken,
+} from '../services/uploadedMediaCleanup';
+import { createRateLimiter } from '../middleware/security';
 
 const router = Router();
+
+const uploadRateLimiter = createRateLimiter({
+  windowMs: config.rateLimitWindowMs,
+  maxRequests: config.uploadRateLimitMax,
+  message: 'Too many upload or transcription requests from this IP. Please wait before retrying.',
+});
 
 if (!fs.existsSync(config.uploadTempDir)) {
   fs.mkdirSync(config.uploadTempDir, { recursive: true });
@@ -25,8 +37,8 @@ const storage = multer.diskStorage({
   },
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase() || '.mp4';
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, `video-${uniqueSuffix}${ext}`);
+    const randomToken = crypto.randomBytes(12).toString('hex');
+    cb(null, `video-${Date.now()}-${randomToken}${ext}`);
   },
 });
 
@@ -41,10 +53,10 @@ const upload = multer({
     const isMimeValid =
       file.mimetype.startsWith('video/') || file.mimetype === 'application/octet-stream';
 
-    if (allowedExtensions.includes(ext) || isMimeValid) {
+    if (allowedExtensions.includes(ext) && isMimeValid) {
       cb(null, true);
     } else {
-      cb(new Error('INVALID_FILE_TYPE: Only MP4, WebM, and MOV video files are supported.'));
+      cb(new Error('INVALID_FILE_TYPE: Only MP4, WebM, MOV, and MKV video files are supported.'));
     }
   },
 });
@@ -125,8 +137,62 @@ async function attachAcousticBoundaries(
   }
 }
 
+function parseByteRange(
+  rangeHeader: string,
+  fileSize: number
+): { start: number; end: number } | 'invalid' {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+  if (!match) return 'invalid';
+
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) return 'invalid';
+
+  if (!rawStart && rawEnd) {
+    // Suffix byte-range: bytes=-N
+    const suffixLength = Number.parseInt(rawEnd, 10);
+    if (!Number.isFinite(suffixLength) || suffixLength <= 0) return 'invalid';
+    const start = Math.max(0, fileSize - suffixLength);
+    return { start, end: Math.max(start, fileSize - 1) };
+  }
+
+  const start = Number.parseInt(rawStart, 10);
+  const end = rawEnd ? Number.parseInt(rawEnd, 10) : fileSize - 1;
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start < 0 ||
+    end < start ||
+    start >= fileSize
+  ) {
+    return 'invalid';
+  }
+
+  return { start, end: Math.min(end, fileSize - 1) };
+}
+
 function sendTranscribeError(err: unknown, res: Response, next: NextFunction): void {
-  const message = err instanceof Error ? err.message : String(err);
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const message = redactSecrets(rawMessage);
+
+  if (message.includes('INVALID_MEDIA_FILE')) {
+    res.status(422).json({
+      success: false,
+      code: 'INVALID_MEDIA_FILE',
+      error:
+        'INVALID_MEDIA_FILE: The uploaded file is corrupted or not a valid video container. Please upload a valid MP4, WebM, or MOV video.',
+    });
+    return;
+  }
+
+  if (message.includes('FFMPEG_UNAVAILABLE')) {
+    res.status(503).json({
+      success: false,
+      code: 'FFMPEG_UNAVAILABLE',
+      error:
+        'FFMPEG_UNAVAILABLE: Video processing engine (FFmpeg) is unavailable on the server.',
+    });
+    return;
+  }
 
   if (message.includes('NO_AUDIO_STREAM')) {
     res.status(422).json({
@@ -175,6 +241,16 @@ function sendTranscribeError(err: unknown, res: Response, next: NextFunction): v
     return;
   }
 
+  if (message.includes('GEMINI_RATE_LIMIT') || message.includes('ASR_RATE_LIMITED')) {
+    res.status(429).json({
+      success: false,
+      code: 'GEMINI_RATE_LIMIT',
+      error:
+        'GEMINI_RATE_LIMIT: Speech recognition is temporarily rate-limited. Please wait a moment and try again.',
+    });
+    return;
+  }
+
   if (message.includes('GEMINI_ASR_TIMEOUT')) {
     res.status(504).json({
       success: false,
@@ -204,7 +280,9 @@ function sendTranscribeError(err: unknown, res: Response, next: NextFunction): v
     res.status(502).json({
       success: false,
       code: 'ASR_PROVIDER_ERROR',
-      error: message,
+      error: config.isProduction
+        ? 'ASR_PROVIDER_ERROR: Speech recognition service encountered a temporary upstream error. Please try again.'
+        : message,
     });
     return;
   }
@@ -214,14 +292,15 @@ function sendTranscribeError(err: unknown, res: Response, next: NextFunction): v
 
 /**
  * GET /api/transcribe/status
- * Diagnostic endpoint reporting active ASR provider, configured credentials, and upload limits.
+ * Diagnostic endpoint reporting active ASR provider, FFmpeg status, storage mode, and upload limits.
  */
-router.get('/status', (_req: Request, res: Response) => {
+router.get('/status', async (_req: Request, res: Response) => {
   const activeProvider = speechToTextService.getActiveProvider();
   const isGeminiConfigured = Boolean(config.geminiApiKey && config.geminiApiKey.trim().length > 0);
   const isOpenAiConfigured = Boolean(config.openaiApiKey && config.openaiApiKey.trim().length > 0);
   const isGroqConfigured = Boolean(config.groqApiKey && config.groqApiKey.trim().length > 0);
   const configured = activeProvider !== null;
+  const ffmpegStatus = await audioExtractionService.checkAvailability();
 
   res.json({
     success: true,
@@ -236,9 +315,16 @@ router.get('/status', (_req: Request, res: Response) => {
         ? []
         : ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'GROQ_API_KEY'],
     },
+    ffmpeg: {
+      available: ffmpegStatus.available,
+    },
+    storage: {
+      mode: 'ephemeral-local',
+      ttlMinutes: config.uploadTtlMinutes,
+    },
     limits: {
       maxUploadSizeMb: config.maxUploadSizeMb,
-      supportedFormats: ['MP4', 'WebM', 'MOV'],
+      supportedFormats: ['MP4', 'WebM', 'MOV', 'MKV'],
     },
   });
 });
@@ -246,11 +332,11 @@ router.get('/status', (_req: Request, res: Response) => {
 /**
  * POST /api/transcribe/extract
  * Stage 1 of two-stage pipeline: uploads video, extracts original audio via FFmpeg,
- * validates non-silent signal, and returns audioId so the UI can transition cleanly
- * from Audio Extraction to Speech-to-Text only after extraction succeeds.
+ * validates non-silent signal, and returns audioId + ownership deleteToken.
  */
 router.post(
   '/extract',
+  uploadRateLimiter,
   handleMulterUpload,
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     let extractedAudioPath: string | null = null;
@@ -260,7 +346,18 @@ router.post(
       if (!req.file) {
         res.status(400).json({
           success: false,
+          code: 'MISSING_FILE',
           error: 'MISSING_FILE: No video file was uploaded.',
+        });
+        return;
+      }
+
+      if (req.file.size === 0) {
+        cleanupFile(uploadedVideoPath);
+        res.status(400).json({
+          success: false,
+          code: 'EMPTY_FILE',
+          error: 'EMPTY_FILE: The uploaded video file is empty.',
         });
         return;
       }
@@ -310,6 +407,7 @@ router.post(
         success: true,
         videoId: req.file.filename,
         videoUrl: `/api/transcribe/video/${req.file.filename}`,
+        deleteToken: generateUploadDeleteToken(req.file.filename, config.uploadTokenSecret),
         audioId: path.basename(extractedAudioPath),
         title,
         durationMs: sourceDurationMs,
@@ -331,7 +429,7 @@ router.post(
  * Stage 2 of two-stage pipeline: transcribes an already-extracted MP3 audioId
  * with real ASR, shifts timestamps to match the original video, and cleans up the MP3.
  */
-router.post('/recognize', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.post('/recognize', uploadRateLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   const { videoId, audioId, title, language, startSec, endSec, sourceDurationSeconds } =
     req.body || {};
 
@@ -351,7 +449,9 @@ router.post('/recognize', async (req: Request, res: Response, next: NextFunction
   if (!fs.existsSync(audioPath)) {
     res.status(404).json({
       success: false,
-      error: 'AUDIO_NOT_FOUND: Extracted audio file expired or missing. Please upload again.',
+      code: 'UPLOAD_EXPIRED',
+      error:
+        'UPLOAD_EXPIRED: Extracted audio file expired or is no longer available on the server. Please upload your video again.',
     });
     return;
   }
@@ -419,6 +519,7 @@ router.post('/recognize', async (req: Request, res: Response, next: NextFunction
       success: true,
       videoId: safeVideoName,
       videoUrl: `/api/transcribe/video/${safeVideoName}`,
+      deleteToken: generateUploadDeleteToken(safeVideoName, config.uploadTokenSecret),
       title: lessonTitle,
       language: transcription.language,
       provider: transcription.provider,
@@ -446,6 +547,7 @@ router.post('/recognize', async (req: Request, res: Response, next: NextFunction
  */
 router.post(
   '/upload',
+  uploadRateLimiter,
   handleMulterUpload,
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     let extractedAudioPath: string | null = null;
@@ -463,7 +565,18 @@ router.post(
       if (!req.file) {
         res.status(400).json({
           success: false,
+          code: 'MISSING_FILE',
           error: 'MISSING_FILE: No video file was uploaded.',
+        });
+        return;
+      }
+
+      if (req.file.size === 0) {
+        cleanupFile(uploadedVideoPath);
+        res.status(400).json({
+          success: false,
+          code: 'EMPTY_FILE',
+          error: 'EMPTY_FILE: The uploaded video file is empty.',
         });
         return;
       }
@@ -537,6 +650,7 @@ router.post(
         success: true,
         videoId: videoFilename,
         videoUrl: `/api/transcribe/video/${videoFilename}`,
+        deleteToken: generateUploadDeleteToken(videoFilename, config.uploadTokenSecret),
         title,
         language: transcription.language,
         provider: transcription.provider,
@@ -563,7 +677,7 @@ router.post(
  * Inspects an already-uploaded video's original audio track around each segment boundary
  * to detect accurate phrase-end silences without modifying original transcript timestamps.
  */
-router.post('/boundaries', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.post('/boundaries', uploadRateLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { videoId, videoUrl, segments } = req.body || {};
     const rawId =
@@ -639,9 +753,25 @@ router.post('/boundaries', async (req: Request, res: Response, next: NextFunctio
  * Streams the uploaded video file with HTTP 206 Partial Content support for interactive seeking.
  */
 router.get('/video/:videoId', (req: Request, res: Response): void => {
-  const videoId = String(req.params.videoId);
-  const safeFilename = path.basename(videoId);
-  const filePath = path.join(config.uploadTempDir, safeFilename);
+  const rawVideoId = String(req.params.videoId || '').trim();
+  const safeFilename = path.basename(rawVideoId);
+  if (!rawVideoId || safeFilename !== rawVideoId || !safeFilename.startsWith('video-')) {
+    res.status(400).json({
+      success: false,
+      error: 'INVALID_VIDEO_ID: Invalid video stream identifier.',
+    });
+    return;
+  }
+
+  const resolvedBaseDir = path.resolve(config.uploadTempDir);
+  const filePath = path.resolve(resolvedBaseDir, safeFilename);
+  if (!filePath.startsWith(resolvedBaseDir + path.sep)) {
+    res.status(403).json({
+      success: false,
+      error: 'FORBIDDEN: Path outside upload storage.',
+    });
+    return;
+  }
 
   if (!fs.existsSync(filePath)) {
     res.status(404).json({
@@ -653,34 +783,102 @@ router.get('/video/:videoId', (req: Request, res: Response): void => {
 
   const stat = fs.statSync(filePath);
   const fileSize = stat.size;
-  const range = req.headers.range;
+  if (fileSize === 0) {
+    res.status(404).json({
+      success: false,
+      error: 'EMPTY_FILE: Video stream is empty.',
+    });
+    return;
+  }
+
+  const rangeHeader = req.headers.range;
   const contentType = getVideoMimeType(safeFilename);
 
-  if (range) {
-    const parts = range.replace(/bytes=/, '').split('-');
-    const start = parseInt(parts[0], 10);
-    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-    const chunksize = end - start + 1;
+  if (rangeHeader) {
+    const parsedRange = parseByteRange(rangeHeader, fileSize);
+    if (parsedRange === 'invalid') {
+      res.setHeader('Content-Range', `bytes */${fileSize}`);
+      res.status(416).json({
+        success: false,
+        error: 'RANGE_NOT_SATISFIABLE: Requested byte range is out of bounds.',
+      });
+      return;
+    }
 
+    const { start, end } = parsedRange;
+    const chunksize = end - start + 1;
     const file = fs.createReadStream(filePath, { start, end });
-    const head = {
+    file.on('error', () => {
+      if (!res.headersSent) {
+        res.status(500).end();
+      } else {
+        res.end();
+      }
+    });
+
+    res.writeHead(206, {
       'Content-Range': `bytes ${start}-${end}/${fileSize}`,
       'Accept-Ranges': 'bytes',
       'Content-Length': chunksize,
       'Content-Type': contentType,
-    };
-
-    res.writeHead(206, head);
+      'Cache-Control': 'private, max-age=3600',
+    });
     file.pipe(res);
   } else {
-    const head = {
+    const file = fs.createReadStream(filePath);
+    file.on('error', () => {
+      if (!res.headersSent) {
+        res.status(500).end();
+      } else {
+        res.end();
+      }
+    });
+
+    res.writeHead(200, {
       'Content-Length': fileSize,
       'Accept-Ranges': 'bytes',
       'Content-Type': contentType,
-    };
-    res.writeHead(200, head);
-    fs.createReadStream(filePath).pipe(res);
+      'Cache-Control': 'private, max-age=3600',
+    });
+    file.pipe(res);
   }
+});
+
+/**
+ * DELETE /api/transcribe/video/:videoId
+ * Deletes a user-uploaded temporary video and any associated extracted audio / temp files.
+ * Rejects system/shared identifiers and verifies ownership token in production.
+ */
+router.delete('/video/:videoId', (req: Request, res: Response): void => {
+  const rawToken = req.headers['x-upload-delete-token'];
+  const deleteToken = typeof rawToken === 'string' ? rawToken : undefined;
+
+  const result = deleteUploadedMediaFiles(
+    String(req.params.videoId || ''),
+    config.uploadTempDir,
+    {
+      deleteToken,
+      tokenSecret: config.uploadTokenSecret,
+      requireToken: config.isProduction,
+    }
+  );
+  if (!result.success) {
+    res.status(result.statusCode).json({
+      success: false,
+      error: result.error || 'Failed to delete uploaded video.',
+    });
+    return;
+  }
+
+  res.status(200).json({
+    success: true,
+    deleted: result.deleted,
+    alreadyRemoved: Boolean(result.alreadyRemoved),
+    removedFiles: result.removedFiles,
+    message: result.alreadyRemoved
+      ? 'Uploaded video already removed or expired.'
+      : 'Uploaded video and temporary audio files deleted successfully.',
+  });
 });
 
 /**
@@ -688,20 +886,34 @@ router.get('/video/:videoId', (req: Request, res: Response): void => {
  * Removes temporary uploaded video file when practice session completes.
  */
 router.delete('/cleanup/:videoId', (req: Request, res: Response): void => {
-  const videoId = String(req.params.videoId);
-  const safeFilename = path.basename(videoId);
-  const filePath = path.join(config.uploadTempDir, safeFilename);
+  const rawToken = req.headers['x-upload-delete-token'];
+  const deleteToken = typeof rawToken === 'string' ? rawToken : undefined;
 
-  if (fs.existsSync(filePath)) {
-    try {
-      fs.unlinkSync(filePath);
-      res.json({ success: true, message: 'Temporary video cleaned up successfully.' });
-    } catch {
-      res.status(500).json({ success: false, error: 'Failed to delete temporary video file.' });
+  const result = deleteUploadedMediaFiles(
+    String(req.params.videoId || ''),
+    config.uploadTempDir,
+    {
+      deleteToken,
+      tokenSecret: config.uploadTokenSecret,
+      requireToken: config.isProduction,
     }
-  } else {
-    res.json({ success: true, message: 'File already deleted or expired.' });
+  );
+  if (!result.success) {
+    res.status(result.statusCode).json({
+      success: false,
+      error: result.error || 'Failed to delete temporary video file.',
+    });
+    return;
   }
+
+  res.status(200).json({
+    success: true,
+    deleted: result.deleted,
+    removedFiles: result.removedFiles,
+    message: result.alreadyRemoved
+      ? 'File already deleted or expired.'
+      : 'Temporary video cleaned up successfully.',
+  });
 });
 
 export default router;

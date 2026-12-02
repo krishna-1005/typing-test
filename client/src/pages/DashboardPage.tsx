@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -24,13 +24,22 @@ import {
   Play,
   BarChart3,
   BookOpen,
+  ShieldAlert,
+  Award,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import { StatCard } from '../components/common/StatCard';
 import { Badge } from '../components/common/Badge';
 import { healthService } from '../services/healthService';
 import type { ApiHealthResponse } from '../types';
-import { getDashboardAnalytics } from '../services/sessionHistoryService';
+import {
+  computeDashboardAnalyticsFromSessions,
+  getDashboardAnalytics,
+  serverSessionsToStored,
+} from '../services/sessionHistoryService';
 import { loadLearnerProfile } from '../services/userProfileService';
+import { useAuth } from '../context/AuthContext';
 import { defaultLessons } from '../features/video-typing/data/lessonRegistry';
 
 function readCompletedLessonIds(): string[] {
@@ -63,18 +72,63 @@ function formatRelativeDate(iso: string): string {
 }
 
 export const DashboardPage: React.FC = () => {
+  const {
+    user,
+    isAuthenticated,
+    learningData,
+    sessions: serverSessions,
+    migrationNotice,
+    dismissMigrationNotice,
+  } = useAuth();
+  const location = useLocation();
+  const accessDeniedNotice = (location.state as { accessDeniedNotice?: string } | null)
+    ?.accessDeniedNotice;
+
   const [health, setHealth] = useState<ApiHealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [loadingHealth, setLoadingHealth] = useState<boolean>(true);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   const profile = useMemo(() => loadLearnerProfile(), []);
-  const analytics = useMemo(
-    () => getDashboardAnalytics(profile.dailyGoalMinutes),
-    [profile.dailyGoalMinutes]
-  );
+  const analytics = useMemo(() => {
+    if (isAuthenticated && learningData) {
+      const stored = serverSessionsToStored(serverSessions);
+      const base = computeDashboardAnalyticsFromSessions(
+        stored,
+        learningData.preferences.dailyGoalMinutes || 15
+      );
+      return {
+        ...base,
+        totalSessions: Math.max(base.totalSessions, learningData.totalPracticeSessions),
+        totalSentencesCompleted: Math.max(
+          base.totalSentencesCompleted,
+          learningData.totalSentencesCompleted
+        ),
+        totalPracticeSeconds: Math.max(
+          base.totalPracticeSeconds,
+          learningData.totalPracticeSeconds
+        ),
+        averageWpm:
+          learningData.totalPracticeSessions > 0 ? learningData.averageWpm : base.averageWpm,
+        bestWpm: learningData.totalPracticeSessions > 0 ? learningData.bestWpm : base.bestWpm,
+        averageAccuracy:
+          learningData.averageAccuracy !== null
+            ? learningData.averageAccuracy
+            : base.averageAccuracy,
+        totalXp: Math.max(base.totalXp, learningData.totalXp),
+        streakDays: Math.max(base.streakDays, learningData.currentStreak),
+      };
+    }
+    return getDashboardAnalytics(profile.dailyGoalMinutes);
+  }, [isAuthenticated, learningData, serverSessions, profile.dailyGoalMinutes]);
 
-  const completedIds = useMemo(() => readCompletedLessonIds(), []);
+  const completedIds = useMemo(
+    () =>
+      isAuthenticated && learningData
+        ? learningData.completedLessonIds
+        : readCompletedLessonIds(),
+    [isAuthenticated, learningData]
+  );
   const recommendedLesson = useMemo(() => {
     const nextUnfinished = defaultLessons.find((l) => !completedIds.includes(l.id));
     return nextUnfinished || defaultLessons[0];
@@ -115,13 +169,40 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-8">
+      {accessDeniedNotice && (
+        <div
+          role="alert"
+          className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex items-center gap-3 text-sm text-amber-800 dark:text-amber-300"
+        >
+          <ShieldAlert className="w-5 h-5 shrink-0" />
+          <span>{accessDeniedNotice}</span>
+        </div>
+      )}
+
+      {migrationNotice && (
+        <div className="p-4 rounded-2xl bg-violet-50 dark:bg-violet-500/10 border border-violet-200 dark:border-violet-500/30 flex items-center justify-between gap-3 text-sm text-violet-800 dark:text-violet-300">
+          <div className="flex items-center gap-2.5">
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span>{migrationNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={dismissMigrationNotice}
+            aria-label="Dismiss sync notice"
+            className="p-1 hover:opacity-75"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Studio Welcome Header & Daily Listening Goal */}
       <section className="rounded-2xl bg-white dark:bg-surface-cardDark border border-zinc-200/80 dark:border-white/[0.08] p-6 sm:p-8 shadow-studio dark:shadow-studio-dark">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
             <div className="flex items-center gap-2.5">
               <Badge variant="brand" size="sm">
-                Practice Workspace
+                {isAuthenticated ? 'Firebase Demo Account' : 'Guest Practice Workspace'}
               </Badge>
               <span className="text-xs text-zinc-500 dark:text-zinc-400">
                 {completedIds.length} of {defaultLessons.length} curated lessons completed
@@ -129,7 +210,11 @@ export const DashboardPage: React.FC = () => {
             </div>
 
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950 dark:text-white">
-              {profile.isSignedIn ? `Welcome back, ${profile.name}` : 'Your Listening & Typing Studio'}
+              {isAuthenticated && user
+                ? `Welcome back, ${user.name}`
+                : profile.isSignedIn
+                  ? `Welcome back, ${profile.name}`
+                  : 'Your Listening & Typing Studio'}
             </h1>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
               {hasSessions
@@ -401,6 +486,38 @@ export const DashboardPage: React.FC = () => {
               <ArrowRight className="w-4 h-4 text-zinc-400 group-hover:text-brand-500 transition-colors" />
             </Link>
           </div>
+
+          {isAuthenticated && learningData && (
+            <div className="bg-white dark:bg-surface-cardDark rounded-2xl p-5 border border-zinc-200/80 dark:border-white/[0.08] space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-[0.1em] text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+                  <Award className="w-3.5 h-3.5 text-brand-500" />
+                  <span>Milestones & Badges</span>
+                </h3>
+                <span className="text-[11px] font-mono text-zinc-400">
+                  Best streak: {learningData.longestStreak}d
+                </span>
+              </div>
+
+              {learningData.achievements.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {learningData.achievements.map((ach) => (
+                    <span
+                      key={ach.id}
+                      title={ach.description}
+                      className="px-2.5 py-1 rounded-lg bg-brand-500/10 border border-brand-500/20 text-[11px] font-semibold text-brand-700 dark:text-brand-300"
+                    >
+                      {ach.title}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Complete lessons and hit accuracy targets to unlock account badges.
+                </p>
+              )}
+            </div>
+          )}
         </aside>
       </div>
 
@@ -413,7 +530,9 @@ export const DashboardPage: React.FC = () => {
                 Recent Practice Sessions
               </h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                Stored locally in your browser from finished video lessons
+                {isAuthenticated
+                  ? 'Saved locally in this browser for your signed-in Firebase account'
+                  : 'Stored locally in your browser from finished video lessons'}
               </p>
             </div>
             <Link

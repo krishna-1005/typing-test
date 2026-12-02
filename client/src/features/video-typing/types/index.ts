@@ -172,6 +172,8 @@ export interface VideoLesson {
   thumbnailUrl?: string;
   sourceUrl?: string;
   isUserUpload?: boolean;
+  /** Ownership token returned by backend on upload for authorized DELETE cleanup */
+  deleteToken?: string;
   /** True once segments have passed acoustic phrase splitting & boundary alignment */
   boundaryAligned?: boolean;
 }

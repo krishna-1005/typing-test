@@ -6,7 +6,7 @@
  */
 
 import fs from 'fs';
-import { config } from '../config/env';
+import { config, redactSecrets } from '../config/env';
 
 export type BoundaryDetectionMethod =
   | 'word-timestamp'
@@ -71,7 +71,41 @@ export interface ISpeechToTextProvider {
 const MAX_WHISPER_AUDIO_BYTES = 25 * 1024 * 1024;
 const MAX_GEMINI_INLINE_BYTES = 15 * 1024 * 1024;
 const GEMINI_REQUEST_TIMEOUT_MS = 90_000;
+const WHISPER_REQUEST_TIMEOUT_MS = 90_000;
 const GEMINI_FALLBACK_MODELS = ['gemini-3-flash-preview', 'gemini-3.5-flash-lite'];
+
+function createTimeoutSignal(timeoutMs: number, externalSignal?: AbortSignal): {
+  signal: AbortSignal;
+  isTimedOut: () => boolean;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    isTimedOut: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    },
+  };
+}
 
 export interface GeminiTranscriptSegmentRaw {
   startSeconds: number;
@@ -282,9 +316,10 @@ async function transcribeWithOpenAiCompatibleEndpoint(params: {
   audioFilePath: string;
   language?: string;
   errorPrefix: string;
+  externalSignal?: AbortSignal;
 }): Promise<TranscriptionResult> {
   if (!fs.existsSync(params.audioFilePath)) {
-    throw new Error(`FILE_NOT_FOUND: Extracted audio file not found at ${params.audioFilePath}`);
+    throw new Error(`FILE_NOT_FOUND: Extracted audio file not found.`);
   }
 
   const stat = fs.statSync(params.audioFilePath);
@@ -310,33 +345,49 @@ async function transcribeWithOpenAiCompatibleEndpoint(params: {
     formData.append('language', params.language);
   }
 
-  const response = await fetch(params.endpointUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${params.apiKey}`,
-    },
-    body: formData,
-  });
+  const reqSignal = createTimeoutSignal(WHISPER_REQUEST_TIMEOUT_MS, params.externalSignal);
+  try {
+    const response = await fetch(params.endpointUrl, {
+      method: 'POST',
+      signal: reqSignal.signal,
+      headers: {
+        Authorization: `Bearer ${params.apiKey}`,
+      },
+      body: formData,
+    });
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`${params.errorPrefix}: HTTP ${response.status}: ${errorText}`);
+    if (!response.ok) {
+      const errorText = redactSecrets((await response.text()).slice(0, 400));
+      if (response.status === 429) {
+        throw new Error(
+          'ASR_RATE_LIMITED: Speech recognition provider rate limit reached. Please wait a moment and try again.'
+        );
+      }
+      throw new Error(`${params.errorPrefix}: HTTP ${response.status}: ${errorText}`);
+    }
+
+    const data = (await response.json()) as VerboseAsrPayload;
+    const segments = buildSentenceSegmentsFromAsr(data);
+
+    const result: TranscriptionResult = {
+      provider: params.providerName,
+      model: params.model,
+      language: data.language || params.language || 'en',
+      durationMs: Math.round((data.duration || 0) * 1000),
+      text: (data.text || segments.map((s) => s.text).join(' ')).trim(),
+      segments,
+    };
+
+    validateTranscriptionResult(result);
+    return result;
+  } catch (err: unknown) {
+    if (reqSignal.isTimedOut()) {
+      throw new Error(`${params.errorPrefix}: Request timed out waiting for transcription provider.`);
+    }
+    throw err;
+  } finally {
+    reqSignal.cleanup();
   }
-
-  const data = (await response.json()) as VerboseAsrPayload;
-  const segments = buildSentenceSegmentsFromAsr(data);
-
-  const result: TranscriptionResult = {
-    provider: params.providerName,
-    model: params.model,
-    language: data.language || params.language || 'en',
-    durationMs: Math.round((data.duration || 0) * 1000),
-    text: (data.text || segments.map((s) => s.text).join(' ')).trim(),
-    segments,
-  };
-
-  validateTranscriptionResult(result);
-  return result;
 }
 
 /**
@@ -401,57 +452,81 @@ export class GeminiAsrProvider implements ISpeechToTextProvider {
     return Boolean(config.geminiApiKey && config.geminiApiKey.trim().length > 0);
   }
 
-  private async uploadToGeminiFilesApi(audioFilePath: string): Promise<{ uri: string; name: string }> {
+  private async uploadToGeminiFilesApi(
+    audioFilePath: string,
+    externalSignal?: AbortSignal
+  ): Promise<{ uri: string; name: string }> {
     const fileBuffer = fs.readFileSync(audioFilePath);
-    const startRes = await fetch(
-      'https://generativelanguage.googleapis.com/upload/v1beta/files',
-      {
-        method: 'POST',
-        headers: {
-          'x-goog-api-key': config.geminiApiKey,
-          'X-Goog-Upload-Protocol': 'resumable',
-          'X-Goog-Upload-Command': 'start',
-          'X-Goog-Upload-Header-Content-Length': String(fileBuffer.length),
-          'X-Goog-Upload-Header-Content-Type': 'audio/mpeg',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ file: { display_name: 'vocalearn_audio.mp3' } }),
+    const reqSignal = createTimeoutSignal(GEMINI_REQUEST_TIMEOUT_MS, externalSignal);
+
+    try {
+      const startRes = await fetch(
+        'https://generativelanguage.googleapis.com/upload/v1beta/files',
+        {
+          method: 'POST',
+          signal: reqSignal.signal,
+          headers: {
+            'x-goog-api-key': config.geminiApiKey,
+            'X-Goog-Upload-Protocol': 'resumable',
+            'X-Goog-Upload-Command': 'start',
+            'X-Goog-Upload-Header-Content-Length': String(fileBuffer.length),
+            'X-Goog-Upload-Header-Content-Type': 'audio/mpeg',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ file: { display_name: 'vocalearn_audio.mp3' } }),
+        }
+      );
+
+      if (!startRes.ok) {
+        const errText = redactSecrets((await startRes.text()).slice(0, 400));
+        if (startRes.status === 429) {
+          throw new Error(
+            'GEMINI_RATE_LIMIT: Gemini upload is temporarily rate-limited. Please wait and retry.'
+          );
+        }
+        throw new Error(`GEMINI_ASR_ERROR: Files API init failed (HTTP ${startRes.status}): ${errText}`);
       }
-    );
 
-    if (!startRes.ok) {
-      const errText = await startRes.text();
-      throw new Error(`GEMINI_ASR_ERROR: Files API init failed (HTTP ${startRes.status}): ${errText}`);
+      const uploadUrl = startRes.headers.get('x-goog-upload-url');
+      if (!uploadUrl) {
+        throw new Error('GEMINI_ASR_ERROR: Missing Files API resumable upload URL.');
+      }
+
+      const uploadRes = await fetch(uploadUrl, {
+        method: 'POST',
+        signal: reqSignal.signal,
+        headers: {
+          'Content-Length': String(fileBuffer.length),
+          'X-Goog-Upload-Offset': '0',
+          'X-Goog-Upload-Command': 'upload, finalize',
+        },
+        body: fileBuffer,
+      });
+
+      if (!uploadRes.ok) {
+        const errText = redactSecrets((await uploadRes.text()).slice(0, 400));
+        throw new Error(`GEMINI_ASR_ERROR: Files API upload failed (HTTP ${uploadRes.status}): ${errText}`);
+      }
+
+      const uploadedJson = (await uploadRes.json()) as {
+        file?: { uri?: string; name?: string };
+      };
+      if (!uploadedJson.file?.uri || !uploadedJson.file?.name) {
+        throw new Error('GEMINI_ASR_ERROR: Files API returned incomplete file metadata.');
+      }
+
+      return { uri: uploadedJson.file.uri, name: uploadedJson.file.name };
+    } catch (err: unknown) {
+      if (reqSignal.isTimedOut()) {
+        throw new Error('GEMINI_ASR_TIMEOUT: Gemini audio upload timed out.');
+      }
+      if (externalSignal?.aborted) {
+        throw new Error('GEMINI_ASR_CANCELLED: Request cancelled by client.');
+      }
+      throw err;
+    } finally {
+      reqSignal.cleanup();
     }
-
-    const uploadUrl = startRes.headers.get('x-goog-upload-url');
-    if (!uploadUrl) {
-      throw new Error('GEMINI_ASR_ERROR: Missing Files API resumable upload URL.');
-    }
-
-    const uploadRes = await fetch(uploadUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Length': String(fileBuffer.length),
-        'X-Goog-Upload-Offset': '0',
-        'X-Goog-Upload-Command': 'upload, finalize',
-      },
-      body: fileBuffer,
-    });
-
-    if (!uploadRes.ok) {
-      const errText = await uploadRes.text();
-      throw new Error(`GEMINI_ASR_ERROR: Files API upload failed (HTTP ${uploadRes.status}): ${errText}`);
-    }
-
-    const uploadedJson = (await uploadRes.json()) as {
-      file?: { uri?: string; name?: string };
-    };
-    if (!uploadedJson.file?.uri || !uploadedJson.file?.name) {
-      throw new Error('GEMINI_ASR_ERROR: Files API returned incomplete file metadata.');
-    }
-
-    return { uri: uploadedJson.file.uri, name: uploadedJson.file.name };
   }
 
   private async deleteGeminiFile(fileName: string): Promise<void> {
@@ -479,7 +554,7 @@ export class GeminiAsrProvider implements ISpeechToTextProvider {
     }
 
     if (!fs.existsSync(audioFilePath)) {
-      throw new Error(`FILE_NOT_FOUND: Extracted audio file not found at ${audioFilePath}`);
+      throw new Error('FILE_NOT_FOUND: Extracted audio file not found.');
     }
 
     const stat = fs.statSync(audioFilePath);
@@ -499,7 +574,7 @@ export class GeminiAsrProvider implements ISpeechToTextProvider {
             },
           }
         : await (async () => {
-            const uploaded = await this.uploadToGeminiFilesApi(audioFilePath);
+            const uploaded = await this.uploadToGeminiFilesApi(audioFilePath, externalSignal);
             uploadedFileName = uploaded.name;
             return {
               fileData: {
@@ -523,9 +598,9 @@ export class GeminiAsrProvider implements ISpeechToTextProvider {
         'CRITICAL: Never invent, paraphrase, summarize, or hallucinate dialogue. Skip silent gaps and non-speech music. If there is no intelligible speech, return an empty segments array.',
       ].join(' ');
 
-      // Cap fallback to at most 1 retry (primary model + 1 fallback model)
+      // Cap fallback to configured primary + configured fallback (at most 2 models)
       const candidateModels = Array.from(
-        new Set([this.model, ...GEMINI_FALLBACK_MODELS])
+        new Set([this.model, config.geminiFallbackModel, ...GEMINI_FALLBACK_MODELS].filter(Boolean))
       ).slice(0, 2);
 
       let response: Response | null = null;
@@ -625,7 +700,7 @@ export class GeminiAsrProvider implements ISpeechToTextProvider {
           }
 
           lastStatus = attemptRes.status;
-          lastErrorText = bodyText.slice(0, 600);
+          lastErrorText = redactSecrets(bodyText.slice(0, 400));
           console.warn(
             `[Gemini ASR] Error response (model=${candidateModel}, HTTP ${lastStatus}): ${lastErrorText}`
           );
@@ -648,7 +723,7 @@ export class GeminiAsrProvider implements ISpeechToTextProvider {
           if (externalSignal?.aborted) {
             throw new Error('GEMINI_ASR_CANCELLED: Request cancelled by client.');
           }
-          const msg = err instanceof Error ? err.message : String(err);
+          const msg = redactSecrets(err instanceof Error ? err.message : String(err));
           throw new Error(`GEMINI_ASR_ERROR: Network failure calling Gemini API: ${msg}`);
         } finally {
           clearTimeout(timeoutHandle);
@@ -659,6 +734,11 @@ export class GeminiAsrProvider implements ISpeechToTextProvider {
       }
 
       if (!response) {
+        if (lastStatus === 429) {
+          throw new Error(
+            'GEMINI_RATE_LIMIT: Gemini speech recognition is temporarily rate-limited. Please wait a moment and try again.'
+          );
+        }
         throw new Error(`GEMINI_ASR_ERROR: HTTP ${lastStatus}: ${lastErrorText}`);
       }
 
@@ -724,10 +804,14 @@ export class OpenAiWhisperProvider implements ISpeechToTextProvider {
     return Boolean(config.openaiApiKey && config.openaiApiKey.trim().length > 0);
   }
 
-  public async transcribe(audioFilePath: string, language?: string): Promise<TranscriptionResult> {
+  public async transcribe(
+    audioFilePath: string,
+    language?: string,
+    externalSignal?: AbortSignal
+  ): Promise<TranscriptionResult> {
     if (!this.isConfigured()) {
       throw new Error(
-        'OPENAI_API_KEY_MISSING: OpenAI API key is not configured in server/.env.'
+        'OPENAI_API_KEY_MISSING: OpenAI API key is not configured on the server.'
       );
     }
 
@@ -739,6 +823,7 @@ export class OpenAiWhisperProvider implements ISpeechToTextProvider {
       audioFilePath,
       language,
       errorPrefix: 'OPENAI_WHISPER_ERROR',
+      externalSignal,
     });
   }
 }
@@ -754,10 +839,14 @@ export class GroqWhisperProvider implements ISpeechToTextProvider {
     return Boolean(config.groqApiKey && config.groqApiKey.trim().length > 0);
   }
 
-  public async transcribe(audioFilePath: string, language?: string): Promise<TranscriptionResult> {
+  public async transcribe(
+    audioFilePath: string,
+    language?: string,
+    externalSignal?: AbortSignal
+  ): Promise<TranscriptionResult> {
     if (!this.isConfigured()) {
       throw new Error(
-        'GROQ_API_KEY_MISSING: Groq API key is not configured in server/.env.'
+        'GROQ_API_KEY_MISSING: Groq API key is not configured on the server.'
       );
     }
 
@@ -769,6 +858,7 @@ export class GroqWhisperProvider implements ISpeechToTextProvider {
       audioFilePath,
       language,
       errorPrefix: 'GROQ_WHISPER_ERROR',
+      externalSignal,
     });
   }
 }

@@ -176,11 +176,79 @@ export function getPreviousSessionForComparison(
   return sameLessonPrev || candidates[0];
 }
 
+export function serverSessionsToStored(
+  serverSessions: {
+    clientSessionId: string;
+    lessonId: string;
+    lessonTitle: string;
+    difficulty: 'beginner' | 'intermediate' | 'advanced' | 'expert';
+    practiceMode: 'strict' | 'relaxed';
+    listeningMode: 'smart-sentence' | 'continuous' | 'custom';
+    wpm: number;
+    netWpm: number;
+    accuracy: number | null;
+    elapsedSeconds: number;
+    sentenceCount: number;
+    xpEarned: number;
+    completedAt: string;
+  }[]
+): StoredPracticeSession[] {
+  return serverSessions
+    .map((s) => {
+      const metrics = {
+        wpm: s.wpm,
+        netWpm: s.netWpm,
+        accuracy: s.accuracy,
+        rawAccuracy: s.accuracy,
+        elapsedSeconds: s.elapsedSeconds,
+        totalKeystrokes: 0,
+        correctCharacters: 0,
+        rawErrors: 0,
+        unresolvedErrors: 0,
+        correctedErrors: 0,
+        completionPercentage: 100,
+        isComplete: true,
+      };
+      return {
+        id: s.clientSessionId,
+        lessonId: s.lessonId,
+        lessonTitle: s.lessonTitle,
+        difficulty: s.difficulty,
+        practiceMode: s.practiceMode,
+        listeningMode: s.listeningMode,
+        overallMetrics: metrics,
+        sentenceResults: Array.from({ length: Math.max(0, s.sentenceCount) }, (_, idx) => ({
+          segmentId: `${s.clientSessionId}-seg-${idx}`,
+          sentenceIndex: idx,
+          targetText: '',
+          typedText: '',
+          metrics: { ...metrics, elapsedSeconds: 0 },
+          replayCount: 0,
+        })),
+        totalReplays: 0,
+        xpEarned: s.xpEarned,
+        completedAt: s.completedAt,
+      };
+    })
+    .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+}
+
 export function getDashboardAnalytics(
   dailyGoalMinutes = 15,
   referenceDate = new Date()
 ): DashboardAnalytics {
-  const sessions = loadSessionHistory();
+  return computeDashboardAnalyticsFromSessions(
+    loadSessionHistory(),
+    dailyGoalMinutes,
+    referenceDate
+  );
+}
+
+export function computeDashboardAnalyticsFromSessions(
+  sessions: StoredPracticeSession[],
+  dailyGoalMinutes = 15,
+  referenceDate = new Date()
+): DashboardAnalytics {
   const totalSessions = sessions.length;
 
   if (totalSessions === 0) {

@@ -17,15 +17,18 @@ import {
   Upload,
   ShieldCheck,
   Calendar,
+  Trash2,
 } from 'lucide-react';
 import type { AudioLanguage, VideoLesson, VideoLessonCategory } from '../types';
 import { ANIME_THEME_LABELS } from '../data/animeLessons';
 import { extractYouTubeVideoId } from '../utils/youtube';
+import { isUserOwnedUploadedLesson } from '../utils/lessonLibrary';
 
 export interface VideoLessonCardProps {
   lesson: VideoLesson;
   isCompleted?: boolean;
   onSelect: (lesson: VideoLesson) => void;
+  onDelete?: (lesson: VideoLesson) => void;
 }
 
 function formatClipDuration(ms: number): string {
@@ -92,6 +95,7 @@ export const VideoLessonCard: React.FC<VideoLessonCardProps> = ({
   lesson,
   isCompleted = false,
   onSelect,
+  onDelete,
 }) => {
   const difficultyColors = {
     beginner:
@@ -236,31 +240,46 @@ export const VideoLessonCard: React.FC<VideoLessonCardProps> = ({
         </div>
 
         {/* Card Footer */}
-        <div className="mt-5 pt-4 border-t border-zinc-200/70 dark:border-white/[0.06] flex items-center justify-between gap-3">
+        <div className="mt-5 pt-4 border-t border-zinc-200/70 dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
           <span className="text-xs font-mono font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
             {lesson.segments.length} Sentences
           </span>
 
-          {isPlayable ? (
-            <button
-              type="button"
-              onClick={() => onSelect(lesson)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-brand-600 hover:bg-brand-500 text-white shadow-sm active:scale-[0.98] transition-all"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>Start Practice</span>
-            </button>
-          ) : lesson.sourceUrl ? (
-            <a
-              href={lesson.sourceUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-zinc-100 hover:bg-zinc-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-zinc-800 dark:text-zinc-200 transition-all"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Authorized Source</span>
-            </a>
-          ) : null}
+          <div className="flex items-center gap-2">
+            {isUserOwnedUploadedLesson(lesson) && onDelete && (
+              <button
+                type="button"
+                onClick={() => onDelete(lesson)}
+                aria-label={`Delete ${lesson.title}`}
+                title={`Delete ${lesson.title}`}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-500/[0.08] hover:bg-rose-500/[0.16] border border-rose-500/20 hover:border-rose-500/35 active:scale-[0.98] transition-all"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete</span>
+              </button>
+            )}
+
+            {isPlayable ? (
+              <button
+                type="button"
+                onClick={() => onSelect(lesson)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-brand-600 hover:bg-brand-500 text-white shadow-sm active:scale-[0.98] transition-all"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Start Practice</span>
+              </button>
+            ) : lesson.sourceUrl ? (
+              <a
+                href={lesson.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-zinc-100 hover:bg-zinc-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-zinc-800 dark:text-zinc-200 transition-all"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Authorized Source</span>
+              </a>
+            ) : null}
+          </div>
         </div>
       </div>
     </div>

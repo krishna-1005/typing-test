@@ -1,9 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
-import { config } from '../config/env.js';
+import { config, redactSecrets } from '../config/env.js';
 
 export interface AppError extends Error {
   statusCode?: number;
   status?: number;
+  code?: string;
 }
 
 export const errorHandler = (
@@ -12,13 +13,36 @@ export const errorHandler = (
   res: Response,
   _next: NextFunction
 ): void => {
-  const statusCode = err.statusCode || err.status || 500;
-  console.error(`[Error ${statusCode}]:`, err.message);
+  if (res.headersSent) {
+    return;
+  }
+
+  // Handle malformed JSON request bodies cleanly
+  const isJsonSyntaxError =
+    err instanceof SyntaxError && 'status' in err && err.status === 400;
+  const isCorsError = err.message.startsWith('CORS blocked');
+
+  const statusCode = isJsonSyntaxError
+    ? 400
+    : isCorsError
+    ? 403
+    : err.statusCode || err.status || 500;
+
+  const safeLogMessage = redactSecrets(err.message || 'Unknown error');
+  console.error(`[Error ${statusCode}]:`, safeLogMessage);
+
+  const clientMessage =
+    statusCode >= 500 && config.isProduction
+      ? 'An internal server error occurred. Please try again shortly.'
+      : isJsonSyntaxError
+      ? 'INVALID_JSON: Malformed JSON request payload.'
+      : redactSecrets(err.message || 'Internal Server Error');
 
   res.status(statusCode).json({
     success: false,
-    error: err.message || 'Internal Server Error',
-    message: err.message || 'Internal Server Error',
-    stack: config.nodeEnv === 'development' ? err.stack : undefined,
+    ...(err.code ? { code: err.code } : {}),
+    error: clientMessage,
+    message: clientMessage,
+    ...(config.nodeEnv === 'development' && statusCode >= 500 ? { stack: err.stack } : {}),
   });
 };

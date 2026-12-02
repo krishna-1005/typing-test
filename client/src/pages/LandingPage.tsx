@@ -17,23 +17,15 @@ import {
 import { VocaLearnLogo } from '../components/common/VocaLearnLogo';
 import { ThemeToggle } from '../components/common/ThemeToggle';
 import { AudioWaveform } from '../components/common/AudioWaveform';
-import { AuthModal } from '../components/common/AuthModal';
-import { loadLearnerProfile } from '../services/userProfileService';
+import { useAuth } from '../context/AuthContext';
 
 type PreviewMode = 'smart-sentence' | 'continuous';
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
+  const { user, isAuthenticated, isAdmin } = useAuth();
   const [previewPlaying, setPreviewPlaying] = useState(true);
   const [previewMode, setPreviewMode] = useState<PreviewMode>('smart-sentence');
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signup');
-  const profile = loadLearnerProfile();
-
-  const openAuth = (mode: 'signin' | 'signup') => {
-    setAuthMode(mode);
-    setAuthModalOpen(true);
-  };
 
   return (
     <div className="min-h-screen bg-surface-light dark:bg-surface-darker text-zinc-950 dark:text-zinc-100 flex flex-col transition-colors">
@@ -77,21 +69,38 @@ export const LandingPage: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <ThemeToggle />
 
-            {profile.isSignedIn ? (
-              <Link
-                to="/dashboard"
-                className="hidden sm:inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] hover:border-zinc-300 dark:hover:border-white/20 transition-colors"
-              >
-                {profile.name}
-              </Link>
+            {isAuthenticated && user ? (
+              <>
+                {isAdmin && (
+                  <Link
+                    to="/admin"
+                    className="hidden sm:inline-flex items-center px-3 py-2 rounded-xl text-xs font-semibold border border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300 hover:bg-violet-500/20 transition-colors"
+                  >
+                    Admin
+                  </Link>
+                )}
+                <Link
+                  to="/dashboard"
+                  className="hidden sm:inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] hover:border-zinc-300 dark:hover:border-white/20 transition-colors"
+                >
+                  {user.name}
+                </Link>
+              </>
             ) : (
-              <button
-                type="button"
-                onClick={() => openAuth('signin')}
-                className="hidden sm:inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/[0.06] transition-colors"
-              >
-                Sign in
-              </button>
+              <>
+                <Link
+                  to="/login"
+                  className="hidden sm:inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/[0.06] transition-colors"
+                >
+                  Login
+                </Link>
+                <Link
+                  to="/register"
+                  className="hidden sm:inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-white/[0.04] hover:border-zinc-300 dark:hover:border-white/20 text-zinc-800 dark:text-zinc-200 transition-colors"
+                >
+                  Get Started
+                </Link>
+              </>
             )}
 
             <Link
@@ -494,14 +503,13 @@ export const LandingPage: React.FC = () => {
                 Every completed Smart Sentence or Continuous range records deterministic Gross WPM, Net WPM, word-level diffs, practice duration, and XP locally—building your real performance trend over time.
               </p>
               <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={() => openAuth('signup')}
+                <Link
+                  to={isAuthenticated ? '/settings' : '/register'}
                   className="inline-flex items-center gap-2 text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline"
                 >
                   Set your daily listening goal
                   <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+                </Link>
               </div>
             </div>
 
@@ -593,13 +601,6 @@ export const LandingPage: React.FC = () => {
           </div>
         </div>
       </footer>
-
-      <AuthModal
-        isOpen={authModalOpen}
-        initialMode={authMode}
-        onClose={() => setAuthModalOpen(false)}
-        onSuccess={() => navigate('/dashboard')}
-      />
     </div>
   );
 };

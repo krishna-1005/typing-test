@@ -25,10 +25,12 @@ import {
   Clock,
 } from 'lucide-react';
 import { transcribeService } from '../services/transcribeService';
+import { hasPendingUpload } from '../services/pendingUploadService';
 import {
   recordPracticeSession,
   getPreviousSessionForComparison,
 } from '../../../services/sessionHistoryService';
+import { useAuth } from '../../../context/AuthContext';
 import type {
   VideoLesson,
   PracticeMode,
@@ -78,53 +80,32 @@ import { VideoUploadForm } from '../components/VideoUploadForm';
 import { TranscriptEditor } from '../components/TranscriptEditor';
 import { ClipResultFeedback } from '../components/ClipResultFeedback';
 import { VideoLessonCard } from '../components/VideoLessonCard';
+import { DeleteLessonDialog } from '../components/DeleteLessonDialog';
 import { PracticeModeSelector } from '../components/PracticeModeSelector';
 import { ContinuousRangePanel } from '../components/ContinuousRangePanel';
-
-const COMPLETED_LESSONS_STORAGE_KEY = 'vocalearn_completed_video_lessons';
-const UPLOADED_LESSONS_STORAGE_KEY = 'vocalearn_uploaded_video_lessons';
-
-function loadCompletedLessonIds(): Set<string> {
-  try {
-    const raw = localStorage.getItem(COMPLETED_LESSONS_STORAGE_KEY);
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed.filter((x) => typeof x === 'string')) : new Set();
-  } catch {
-    return new Set();
-  }
-}
-
-function loadPersistedUploadedLessons(): VideoLesson[] {
-  try {
-    const raw = localStorage.getItem(UPLOADED_LESSONS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (item): item is VideoLesson =>
-          Boolean(item && item.id && item.videoUrl && !String(item.videoUrl).startsWith('blob:'))
-      )
-      .map((item) => {
-        const legacyCategory = item.category as string;
-        if (legacyCategory === 'movies-tv') {
-          return { ...item, category: 'recent-movies' as VideoLessonCategory };
-        }
-        return item;
-      });
-  } catch {
-    return [];
-  }
-}
+import {
+  loadCompletedLessonIds,
+  loadPersistedUploadedLessons,
+  performDeleteUploadedLesson,
+  saveCompletedLessonIds,
+  savePersistedUploadedLessons,
+} from '../utils/lessonLibrary';
 
 export const VideoTypingPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const {
+    user,
+    isAuthenticated,
+    learningData,
+    syncCompletedSession,
+    syncUploadedLesson,
+    removeUploadedLesson,
+  } = useAuth();
 
   // Category & Library Navigation State
   const [activeCategory, setActiveCategory] = useState<LibraryTabCategory>(() =>
-    searchParams.get('tab') === 'upload' ? 'uploads' : 'all'
+    searchParams.get('tab') === 'upload' || hasPendingUpload() ? 'uploads' : 'all'
   );
   const [uploadDefaultCategory, setUploadDefaultCategory] =
     useState<VideoLessonCategory>('recent-movies');
@@ -138,15 +119,47 @@ export const VideoTypingPage: React.FC = () => {
   const [animeTitleFilter, setAnimeTitleFilter] = useState<string>('');
   const [animeThemeFilter, setAnimeThemeFilter] = useState<AnimeThemeTag | 'all'>('all');
 
-  // User Uploads & Completion Persistence
-  const [uploadedLessons, setUploadedLessons] = useState<VideoLesson[]>(loadPersistedUploadedLessons);
-  const [completedLessonIds, setCompletedLessonIds] = useState<Set<string>>(loadCompletedLessonIds);
+  // Strict Guest vs Authenticated User Library & Progress Isolation
+  const [localUploadedLessons, setUploadedLessons] = useState<VideoLesson[]>(
+    loadPersistedUploadedLessons
+  );
+  const [localCompletedLessonIds, setCompletedLessonIds] = useState<Set<string>>(
+    loadCompletedLessonIds
+  );
+  const [accountSessionBlobsByUid, setAccountSessionBlobsByUid] = useState<
+    Record<string, VideoLesson[]>
+  >({});
+
+  const uploadedLessons = useMemo(() => {
+    if (isAuthenticated && user) {
+      const accountSaved = (learningData?.uploadedLessons ?? []).map((item) => ({
+        ...item,
+        isUserUpload: true,
+      }));
+      const sessionBlobs = accountSessionBlobsByUid[user.id] ?? [];
+      const seenIds = new Set(accountSaved.map((l) => l.id));
+      return [...sessionBlobs.filter((l) => !seenIds.has(l.id)), ...accountSaved];
+    }
+    return localUploadedLessons;
+  }, [isAuthenticated, user, learningData, accountSessionBlobsByUid, localUploadedLessons]);
+
+  const completedLessonIds = useMemo(() => {
+    if (isAuthenticated && user) {
+      return new Set(learningData?.completedLessonIds ?? []);
+    }
+    return localCompletedLessonIds;
+  }, [localCompletedLessonIds, isAuthenticated, user, learningData]);
 
   // Subtitle / Transcript Editor state for custom uploads
   const [editorLesson, setEditorLesson] = useState<{
     lesson: VideoLesson;
     providerName?: string;
   } | null>(null);
+
+  // Uploaded Video Deletion Dialog State
+  const [lessonPendingDelete, setLessonPendingDelete] = useState<VideoLesson | null>(null);
+  const [isDeletingLesson, setIsDeletingLesson] = useState<boolean>(false);
+  const [deleteLessonError, setDeleteLessonError] = useState<string | null>(null);
 
   // Selection & Configuration State
   const [selectedLesson, setSelectedLesson] = useState<VideoLesson | null>(null);
@@ -246,12 +259,7 @@ export const VideoTypingPage: React.FC = () => {
               ? { ...lesson, segments: resolveNextSegments(lesson.segments), boundaryAligned: true }
               : lesson
           );
-          try {
-            const persistable = next.filter((l) => !l.videoUrl.startsWith('blob:'));
-            localStorage.setItem(UPLOADED_LESSONS_STORAGE_KEY, JSON.stringify(persistable));
-          } catch {
-            // Ignore storage quota errors
-          }
+          savePersistedUploadedLessons(next);
           return next;
         });
       });
@@ -420,19 +428,37 @@ export const VideoTypingPage: React.FC = () => {
         results: transition.results,
       });
 
-      recordPracticeSession(report, 'smart-sentence');
       setSessionReport(report);
 
-      setCompletedLessonIds((prev) => {
-        const next = new Set(prev);
-        next.add(selectedLesson.id);
-        try {
-          localStorage.setItem(COMPLETED_LESSONS_STORAGE_KEY, JSON.stringify([...next]));
-        } catch {
-          // Ignore storage quota errors
-        }
-        return next;
-      });
+      if (isAuthenticated && user) {
+        const sessionId = `${report.lessonId}-${report.completedAt}-${Math.random().toString(36).slice(2, 7)}`;
+        void syncCompletedSession(
+          {
+            clientSessionId: sessionId,
+            lessonId: report.lessonId,
+            lessonTitle: report.lessonTitle,
+            difficulty: report.difficulty,
+            practiceMode: report.practiceMode,
+            listeningMode: 'smart-sentence',
+            wpm: report.overallMetrics.wpm,
+            netWpm: report.overallMetrics.netWpm,
+            accuracy: report.overallMetrics.accuracy,
+            elapsedSeconds: report.overallMetrics.elapsedSeconds,
+            sentenceCount: report.sentenceResults.length,
+            xpEarned: report.xpEarned,
+            completedAt: report.completedAt,
+          },
+          true
+        );
+      } else {
+        recordPracticeSession(report, 'smart-sentence');
+        setCompletedLessonIds((prev) => {
+          const next = new Set(prev);
+          next.add(selectedLesson.id);
+          saveCompletedLessonIds(next);
+          return next;
+        });
+      }
     }
   }, [
     selectedLesson,
@@ -442,6 +468,9 @@ export const VideoTypingPage: React.FC = () => {
     typing,
     practiceMode,
     video,
+    isAuthenticated,
+    user,
+    syncCompletedSession,
   ]);
 
   // Submission handler for Continuous Listening full range (preserved independently)
@@ -479,7 +508,29 @@ export const VideoTypingPage: React.FC = () => {
         xpEarned,
         completedAt: new Date().toISOString(),
       };
-      recordPracticeSession(report, 'continuous');
+      if (isAuthenticated && user) {
+        const sessionId = `${report.lessonId}-${report.completedAt}-${Math.random().toString(36).slice(2, 7)}`;
+        void syncCompletedSession(
+          {
+            clientSessionId: sessionId,
+            lessonId: report.lessonId,
+            lessonTitle: report.lessonTitle,
+            difficulty: report.difficulty,
+            practiceMode: report.practiceMode,
+            listeningMode: 'continuous',
+            wpm: report.overallMetrics.wpm,
+            netWpm: report.overallMetrics.netWpm,
+            accuracy: report.overallMetrics.accuracy,
+            elapsedSeconds: report.overallMetrics.elapsedSeconds,
+            sentenceCount: report.sentenceResults.length,
+            xpEarned: report.xpEarned,
+            completedAt: report.completedAt,
+          },
+          false
+        );
+      } else {
+        recordPracticeSession(report, 'continuous');
+      }
     }
   }, [
     continuousSubmittedResult,
@@ -490,6 +541,9 @@ export const VideoTypingPage: React.FC = () => {
     continuousRangeIndices.startIndex,
     practiceMode,
     selectedLesson,
+    isAuthenticated,
+    user,
+    syncCompletedSession,
   ]);
 
   const handlePlayContinuousRange = useCallback(() => {
@@ -722,23 +776,94 @@ export const VideoTypingPage: React.FC = () => {
     continuousTyping.reset();
   };
 
-  const registerUploadedLesson = useCallback((lesson: VideoLesson) => {
-    const normalized: VideoLesson = {
-      ...lesson,
-      isUserUpload: true,
-    };
-    setUploadedLessons((prev) => {
-      const deduped = [normalized, ...prev.filter((l) => l.id !== normalized.id)];
-      try {
-        const persistable = deduped.filter((l) => !l.videoUrl.startsWith('blob:'));
-        localStorage.setItem(UPLOADED_LESSONS_STORAGE_KEY, JSON.stringify(persistable));
-      } catch {
-        // Ignore storage quota errors
+  const registerUploadedLesson = useCallback(
+    (lesson: VideoLesson) => {
+      const normalized: VideoLesson = {
+        ...lesson,
+        isUserUpload: true,
+      };
+      if (isAuthenticated && user) {
+        if (normalized.videoUrl && !normalized.videoUrl.startsWith('blob:')) {
+          void syncUploadedLesson(normalized);
+        } else {
+          setAccountSessionBlobsByUid((prev) => {
+            const current = prev[user.id] ?? [];
+            return {
+              ...prev,
+              [user.id]: [normalized, ...current.filter((l) => l.id !== normalized.id)],
+            };
+          });
+        }
+      } else {
+        setUploadedLessons((prev) => {
+          const deduped = [normalized, ...prev.filter((l) => l.id !== normalized.id)];
+          savePersistedUploadedLessons(deduped);
+          return deduped;
+        });
       }
-      return deduped;
-    });
-    return normalized;
+      return normalized;
+    },
+    [isAuthenticated, user, syncUploadedLesson]
+  );
+
+  const handleRequestDeleteLesson = useCallback((lesson: VideoLesson) => {
+    setDeleteLessonError(null);
+    setLessonPendingDelete(lesson);
   }, []);
+
+  const handleCancelDeleteLesson = useCallback(() => {
+    if (isDeletingLesson) return;
+    setLessonPendingDelete(null);
+    setDeleteLessonError(null);
+  }, [isDeletingLesson]);
+
+  const handleConfirmDeleteLesson = useCallback(async () => {
+    if (!lessonPendingDelete || isDeletingLesson) return;
+    const target = lessonPendingDelete;
+
+    setIsDeletingLesson(true);
+    setDeleteLessonError(null);
+
+    try {
+      const nextState = await performDeleteUploadedLesson({
+        lesson: target,
+        uploadedLessons,
+        completedLessonIds,
+        persistGuestStorage: !(isAuthenticated && user),
+      });
+
+      if (isAuthenticated && user) {
+        await removeUploadedLesson(target.id);
+        setAccountSessionBlobsByUid((prev) => ({
+          ...prev,
+          [user.id]: (prev[user.id] ?? []).filter((l) => l.id !== target.id),
+        }));
+      } else {
+        setUploadedLessons(nextState.uploadedLessons);
+        setCompletedLessonIds(nextState.completedLessonIds);
+      }
+
+      boundaryAnalyzedIdsRef.current.delete(target.id);
+      setEditorLesson((prev) => (prev?.lesson.id === target.id ? null : prev));
+      setLessonPendingDelete(null);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Failed to delete uploaded video. Please try again.';
+      setDeleteLessonError(message);
+    } finally {
+      setIsDeletingLesson(false);
+    }
+  }, [
+    lessonPendingDelete,
+    isDeletingLesson,
+    uploadedLessons,
+    completedLessonIds,
+    isAuthenticated,
+    user,
+    removeUploadedLesson,
+  ]);
 
   const categoryLessons = useMemo(
     () => getLessonsByCategory(activeCategory, uploadedLessons),
@@ -847,7 +972,27 @@ export const VideoTypingPage: React.FC = () => {
       setUploadDefaultTitle(contentTitle);
       setUploadDefaultYear(releaseYear);
       setActiveCategory('uploads');
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     };
+
+    const handlePersistentUploadClick = () => {
+      const targetCategory: VideoLessonCategory =
+        activeCategory === 'anime'
+          ? 'anime'
+          : activeCategory === 'tv-shows'
+          ? 'tv-shows'
+          : 'recent-movies';
+      openUploadFor(targetCategory);
+    };
+
+    const uploadedCompletedCount = uploadedLessons.filter((l) =>
+      completedLessonIds.has(l.id)
+    ).length;
+    const filteredCompletedCount = filteredLessons.filter((l) =>
+      completedLessonIds.has(l.id)
+    ).length;
 
     const discoveryEntries: {
       item: MediaDiscoveryItem;
@@ -898,34 +1043,51 @@ export const VideoTypingPage: React.FC = () => {
             </p>
           </div>
 
-          {/* Quick Practice Mode Toggle */}
-          <div className="flex items-center gap-2.5 bg-white dark:bg-surface-cardDark p-1.5 rounded-xl border border-zinc-200/80 dark:border-white/[0.08] shadow-sm self-start">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 pl-2">
-              Mode
-            </span>
-            <div className="flex bg-zinc-100 dark:bg-white/[0.04] p-0.5 rounded-lg">
-              <button
-                type="button"
-                onClick={() => setPracticeMode('strict')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
-                  practiceMode === 'strict'
-                    ? 'bg-brand-600 text-white shadow-sm'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
-                }`}
-              >
-                Strict Mode
-              </button>
-              <button
-                type="button"
-                onClick={() => setPracticeMode('relaxed')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
-                  practiceMode === 'relaxed'
-                    ? 'bg-brand-600 text-white shadow-sm'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
-                }`}
-              >
-                Relaxed Mode
-              </button>
+          {/* Primary Persistent Upload Action + Practice Mode Toggle */}
+          <div className="flex flex-wrap items-center gap-3 self-start md:self-auto">
+            <button
+              type="button"
+              onClick={handlePersistentUploadClick}
+              data-testid="persistent-upload-button"
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold shadow-sm transition-all active:scale-[0.98] ${
+                activeCategory === 'uploads'
+                  ? 'bg-brand-700 text-white ring-2 ring-brand-500/30'
+                  : 'bg-brand-600 hover:bg-brand-500 text-white'
+              }`}
+            >
+              <Upload className="w-4 h-4" />
+              <span>Upload Video</span>
+            </button>
+
+            {/* Quick Practice Mode Toggle */}
+            <div className="flex items-center gap-2.5 bg-white dark:bg-surface-cardDark p-1.5 rounded-xl border border-zinc-200/80 dark:border-white/[0.08] shadow-sm">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 pl-2">
+                Mode
+              </span>
+              <div className="flex bg-zinc-100 dark:bg-white/[0.04] p-0.5 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setPracticeMode('strict')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
+                    practiceMode === 'strict'
+                      ? 'bg-brand-600 text-white shadow-sm'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
+                  }`}
+                >
+                  Strict Mode
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPracticeMode('relaxed')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
+                    practiceMode === 'relaxed'
+                      ? 'bg-brand-600 text-white shadow-sm'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
+                  }`}
+                >
+                  Relaxed Mode
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1034,11 +1196,14 @@ export const VideoTypingPage: React.FC = () => {
 
             {uploadedLessons.length > 0 && (
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                     <FolderOpen className="w-5 h-5 text-brand-500" />
                     <span>Your Uploaded Practice Clips ({uploadedLessons.length})</span>
                   </h2>
+                  <span className="text-xs font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
+                    {uploadedCompletedCount}/{uploadedLessons.length} completed
+                  </span>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {uploadedLessons.map((lesson) => (
@@ -1047,6 +1212,7 @@ export const VideoTypingPage: React.FC = () => {
                       lesson={lesson}
                       isCompleted={completedLessonIds.has(lesson.id)}
                       onSelect={handleSelectLesson}
+                      onDelete={handleRequestDeleteLesson}
                     />
                   ))}
                 </div>
@@ -1092,7 +1258,8 @@ export const VideoTypingPage: React.FC = () => {
               </label>
             </div>
 
-            {/* Filtering Bar */}
+            {/* Filtering Bar (only displayed when clips exist in the active category) */}
+            {categoryLessons.length > 0 && (
             <div className="bg-white dark:bg-surface-cardDark p-4 rounded-2xl border border-zinc-200/80 dark:border-white/[0.08] shadow-studio dark:shadow-studio-dark space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-zinc-500 dark:text-zinc-400">
@@ -1197,6 +1364,7 @@ export const VideoTypingPage: React.FC = () => {
                 )}
               </div>
             </div>
+            )}
 
             {/* Category-Specific Playable Grid or Honest Empty State + Authorized Discovery Guide */}
             {filteredLessons.length === 0 ? (
@@ -1311,9 +1479,39 @@ export const VideoTypingPage: React.FC = () => {
                     </div>
                   </div>
                 </div>
+              ) : uploadedLessons.length === 0 && !hasActiveFilters ? (
+                <div className="space-y-8">
+                  {/* Guest-First Empty Video Library Onboarding Section */}
+                  <div className="bg-white dark:bg-surface-cardDark rounded-2xl p-8 border border-slate-200 dark:border-slate-800 shadow-sm text-center space-y-3">
+                    <div className="w-12 h-12 mx-auto rounded-2xl bg-brand-50 dark:bg-brand-950/60 text-brand-600 dark:text-brand-400 flex items-center justify-center">
+                      <Film className="w-6 h-6" />
+                    </div>
+                    <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">
+                      Start your listening journey
+                    </h3>
+                    <p className="text-sm text-slate-600 dark:text-slate-400 max-w-xl mx-auto">
+                      Upload a video and turn its dialogue into an interactive English typing exercise. Your library starts empty with no preloaded clips.
+                    </p>
+                  </div>
+
+                  {/* Prominent Direct Upload Section (Drag & Drop + Browse Files) */}
+                  <VideoUploadForm
+                    defaultCategory={uploadDefaultCategory}
+                    defaultContentTitle={uploadDefaultTitle}
+                    defaultReleaseYear={uploadDefaultYear}
+                    onReviewTranscript={(lesson, providerName) => {
+                      setEditorLesson({ lesson, providerName });
+                    }}
+                    onStartCustomPractice={(customLesson) => {
+                      const registered = registerUploadedLesson(customLesson);
+                      handleSelectLesson(registered);
+                    }}
+                    onCancel={() => setActiveCategory('all')}
+                  />
+                </div>
               ) : (
                 <div className="space-y-6">
-                  {/* Honest Empty State for All / Recent Movies / TV Shows */}
+                  {/* Filtered Empty State when clips exist but filters exclude them */}
                   <div className="bg-white dark:bg-surface-cardDark rounded-2xl p-8 sm:p-10 border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-4">
                     <div className="w-12 h-12 mx-auto rounded-2xl bg-brand-50 dark:bg-brand-950/60 text-brand-600 dark:text-brand-400 flex items-center justify-center">
                       {activeCategory === 'tv-shows' ? (
@@ -1447,19 +1645,39 @@ export const VideoTypingPage: React.FC = () => {
                 </div>
               )
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {filteredLessons.map((lesson) => (
-                  <VideoLessonCard
-                    key={lesson.id}
-                    lesson={lesson}
-                    isCompleted={completedLessonIds.has(lesson.id)}
-                    onSelect={handleSelectLesson}
-                  />
-                ))}
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  <span className="font-medium">
+                    Showing {filteredLessons.length}{' '}
+                    {filteredLessons.length === 1 ? 'clip' : 'clips'}
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {filteredCompletedCount}/{filteredLessons.length} completed
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {filteredLessons.map((lesson) => (
+                    <VideoLessonCard
+                      key={lesson.id}
+                      lesson={lesson}
+                      isCompleted={completedLessonIds.has(lesson.id)}
+                      onSelect={handleSelectLesson}
+                      onDelete={handleRequestDeleteLesson}
+                    />
+                  ))}
+                </div>
               </div>
             )}
           </div>
         )}
+
+        <DeleteLessonDialog
+          lesson={lessonPendingDelete}
+          isDeleting={isDeletingLesson}
+          errorMessage={deleteLessonError}
+          onCancel={handleCancelDeleteLesson}
+          onConfirm={handleConfirmDeleteLesson}
+        />
       </div>
     );
   }

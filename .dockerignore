@@ -1,0 +1,13 @@
+node_modules
+client/node_modules
+server/node_modules
+client/dist
+server/dist
+temp_uploads
+server/temp_uploads
+.env
+client/.env
+server/.env
+.git
+*.log
+

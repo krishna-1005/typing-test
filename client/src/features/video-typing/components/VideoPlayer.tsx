@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { VideoSyncState } from '../types';
 import { AudioWaveform } from '../../../components/common/AudioWaveform';
+import { resolveMediaUrl } from '../../../services/api';
 
 export interface VideoPlayerProps {
   videoUrl: string;
@@ -148,8 +149,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
   };
 
+  const resolvedVideoUrl = resolveMediaUrl(videoUrl);
+
   const handleVideoError = () => {
-    console.warn(`Video playback error for URL: ${videoUrl}`);
+    console.warn(`Video playback error for URL: ${resolvedVideoUrl}`);
+    if (videoUrl.startsWith('/api/transcribe/video/')) {
+      setLoadError(
+        'This uploaded video stream expired from temporary server storage or could not be loaded. Re-upload the clip to practice again.'
+      );
+      return;
+    }
     setLoadError('Video failed to stream or format is unsupported.');
   };
 
@@ -160,7 +169,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     >
       <video
         ref={videoRef}
-        src={videoUrl}
+        src={resolvedVideoUrl}
         onPlay={onPlay}
         onPause={onPause}
         onPlaying={() => {

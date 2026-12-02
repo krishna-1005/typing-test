@@ -14,8 +14,12 @@ import {
   Trophy,
   X,
   Check,
+  Shield,
+  LogIn,
+  LogOut,
 } from 'lucide-react';
 import { useGuide } from '../../context/GuideContext';
+import { useAuth } from '../../context/AuthContext';
 
 interface SidebarProps {
   mobileOpen: boolean;
@@ -60,6 +64,21 @@ const bottomNavItems: NavItem[] = [
 
 export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) => {
   const { hasVisited } = useGuide();
+  const { isAuthenticated, isAdmin, logout } = useAuth();
+
+  const visibleMainNavItems: NavItem[] = isAdmin
+    ? [
+        ...mainNavItems,
+        {
+          name: 'Admin Dashboard',
+          path: '/admin',
+          icon: Shield,
+          badge: 'Admin',
+          badgeVariant: 'primary',
+          moduleKey: 'admin',
+        },
+      ]
+    : mainNavItems;
 
   const renderNavList = (items: NavItem[]) => (
     <ul className="space-y-1">
@@ -172,7 +191,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
               <span>Practice Studio</span>
               <span>Active</span>
             </div>
-            {renderNavList(mainNavItems)}
+            {renderNavList(visibleMainNavItems)}
           </div>
 
           <div>
@@ -184,11 +203,34 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
         </div>
 
         {/* Bottom account items */}
-        <div className="p-3.5 border-t border-zinc-200/80 dark:border-white/[0.07] bg-zinc-50/60 dark:bg-white/[0.015]">
-          <div className="px-3 mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400 dark:text-zinc-500">
+        <div className="p-3.5 border-t border-zinc-200/80 dark:border-white/[0.07] bg-zinc-50/60 dark:bg-white/[0.015] space-y-2">
+          <div className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400 dark:text-zinc-500">
             Workspace
           </div>
           {renderNavList(bottomNavItems)}
+
+          {isAuthenticated ? (
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMobile();
+                void logout();
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors"
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span>Sign Out</span>
+            </button>
+          ) : (
+            <NavLink
+              to="/login"
+              onClick={onCloseMobile}
+              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-semibold text-brand-600 dark:text-brand-400 hover:bg-brand-500/10 transition-colors"
+            >
+              <LogIn className="w-4 h-4 shrink-0" />
+              <span>Login / Sign Up</span>
+            </NavLink>
+          )}
         </div>
       </aside>
     </>
