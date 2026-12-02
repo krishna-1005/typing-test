@@ -14,7 +14,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { AddressInfo } from 'net';
 import { createApp } from './app';
-import { config, redactSecrets } from './config/env';
+import { config, normalizeApiPrefix, parseAllowedOrigins, redactSecrets } from './config/env';
 import { audioExtractionService } from './services/audioExtractionService';
 import { createRateLimiter } from './middleware/security';
 import {
@@ -119,7 +119,18 @@ async function runProductionReadinessTests(): Promise<void> {
     assert.strictEqual(statusJson.storage.mode, 'ephemeral-local');
     console.log('PASS: /api/transcribe/status reports FFmpeg and ephemeral-local storage metadata.');
 
-    // 4. Disallowed CORS origin returns HTTP 403 cleanly
+    // 4. Production CORS parsing & unauthorized origin returns HTTP 403 cleanly
+    assert.strictEqual(normalizeApiPrefix('api/'), '/api');
+    assert.strictEqual(normalizeApiPrefix(undefined), '/api');
+    const prodOrigins = parseAllowedOrigins(
+      'production',
+      'https://typing-test-iota-black.vercel.app/',
+      'https://typing-test-iota-black.vercel.app/practice/video, "https://vocalearn.vercel.app"'
+    );
+    assert(prodOrigins.includes('https://typing-test-iota-black.vercel.app'));
+    assert(prodOrigins.includes('https://vocalearn.vercel.app'));
+    assert(!prodOrigins.includes('http://localhost:5173'));
+
     const corsBlockedRes = await httpRequest(baseUrl, '/api/health', {
       headers: { Origin: 'https://evil-attacker-domain.example' },
     });

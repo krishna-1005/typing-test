@@ -141,16 +141,22 @@ describe('Frontend Production Readiness Checks', () => {
 
   it('resolves API and media URLs cleanly and forwards delete ownership headers', async () => {
     expect(normalizeApiBaseUrl(undefined)).toBe('/api');
+    expect(normalizeApiBaseUrl('/')).toBe('/api');
     expect(normalizeApiBaseUrl('/api/')).toBe('/api');
-    expect(normalizeApiBaseUrl('https://vocalearn-api.onrender.com')).toBe(
-      'https://vocalearn-api.onrender.com/api'
+    expect(normalizeApiBaseUrl('https://vocalearn-tb0w.onrender.com')).toBe(
+      'https://vocalearn-tb0w.onrender.com/api'
     );
-    expect(normalizeApiBaseUrl('https://vocalearn-api.onrender.com/')).toBe(
-      'https://vocalearn-api.onrender.com/api'
+    expect(normalizeApiBaseUrl('"https://vocalearn-tb0w.onrender.com/"')).toBe(
+      'https://vocalearn-tb0w.onrender.com/api'
     );
-    expect(normalizeApiBaseUrl('https://vocalearn-api.onrender.com/api/')).toBe(
-      'https://vocalearn-api.onrender.com/api'
+    expect(normalizeApiBaseUrl('vocalearn-tb0w.onrender.com')).toBe(
+      'https://vocalearn-tb0w.onrender.com/api'
     );
+    expect(normalizeApiBaseUrl('https://vocalearn-tb0w.onrender.com/api/')).toBe(
+      'https://vocalearn-tb0w.onrender.com/api'
+    );
+    expect(resolveApiUrl('/health')).toBe('/api/health');
+    expect(resolveApiUrl('/api/health')).toBe('/api/health');
     expect(resolveApiUrl('/transcribe/status')).toBe('/api/transcribe/status');
     expect(resolveMediaUrl('/api/transcribe/video/video-1.mp4')).toBe(
       '/api/transcribe/video/video-1.mp4'

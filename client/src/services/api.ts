@@ -1,13 +1,23 @@
 /**
  * Normalizes `VITE_API_URL` cleanly so callers can supply either:
  * - Default local proxy: `/api` (or unset)
- * - Cross-origin Render base URL without path: `https://vocalearn-api.onrender.com`
- * - Cross-origin Render API URL with `/api`: `https://vocalearn-api.onrender.com/api`
+ * - Cross-origin Render base URL without path: `https://vocalearn-tb0w.onrender.com`
+ * - Cross-origin Render API URL with `/api`: `https://vocalearn-tb0w.onrender.com/api`
  */
 export function normalizeApiBaseUrl(rawUrl?: string): string {
-  const cleaned = (rawUrl || '').trim().replace(/\/+$/, '');
+  let cleaned = (rawUrl || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim()
+    .replace(/\/+$/, '');
+
   if (!cleaned) {
     return '/api';
+  }
+
+  // Handle hostnames entered without protocol (e.g. "vocalearn-tb0w.onrender.com")
+  if (!cleaned.startsWith('/') && !/^https?:\/\//i.test(cleaned) && cleaned.includes('.')) {
+    cleaned = `https://${cleaned}`;
   }
 
   if (/^https?:\/\//i.test(cleaned)) {
@@ -22,18 +32,21 @@ export function normalizeApiBaseUrl(rawUrl?: string): string {
     }
   }
 
-  return cleaned;
+  return cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
 }
 
 const BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_URL);
 
 /**
  * Resolves an API endpoint path against `VITE_API_URL` cleanly in both
- * local proxy (`/api`) and cross-origin production deployments.
+ * local proxy (`/api`) and cross-origin production deployments without duplicating `/api`.
  */
 export function resolveApiUrl(endpoint: string): string {
-  const cleanEndpoint = endpoint.replace(/^\/+/, '');
-  return `${BASE_URL}/${cleanEndpoint}`;
+  let cleanEndpoint = endpoint.replace(/^\/+/, '');
+  if (/(?:^|\/)api$/i.test(BASE_URL) && /^api(?:\/|$)/i.test(cleanEndpoint)) {
+    cleanEndpoint = cleanEndpoint.replace(/^api\/?/i, '');
+  }
+  return cleanEndpoint ? `${BASE_URL}/${cleanEndpoint}` : BASE_URL;
 }
 
 /**

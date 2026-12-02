@@ -4,11 +4,29 @@ import path from 'path';
 
 dotenv.config();
 
-function normalizeOrigin(origin: string): string {
-  return origin.trim().replace(/\/+$/, '');
+export function normalizeOrigin(origin: string): string {
+  const cleaned = origin
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (!cleaned) return '';
+  if (/^https?:\/\//i.test(cleaned)) {
+    try {
+      return new URL(cleaned).origin;
+    } catch {
+      return cleaned;
+    }
+  }
+  return cleaned;
 }
 
-function parseAllowedOrigins(nodeEnv: string, clientUrl: string, rawOrigins: string): string[] {
+export function normalizeApiPrefix(rawPrefix?: string): string {
+  const cleaned = (rawPrefix || '').trim().replace(/^\/+|\/+$/g, '');
+  return cleaned ? `/${cleaned}` : '/api';
+}
+
+export function parseAllowedOrigins(nodeEnv: string, clientUrl: string, rawOrigins: string): string[] {
   const configured = rawOrigins
     .split(',')
     .map((o) => normalizeOrigin(o))
@@ -39,7 +57,7 @@ export const config = {
   nodeEnv,
   isProduction: nodeEnv === 'production',
   clientUrl,
-  apiPrefix: process.env.API_PREFIX || '/api',
+  apiPrefix: normalizeApiPrefix(process.env.API_PREFIX),
   trustProxy: process.env.TRUST_PROXY === 'true' || nodeEnv === 'production',
   requestTimeoutMs: Math.max(30_000, parseInt(process.env.REQUEST_TIMEOUT_MS || '180000', 10)),
   allowedOrigins: parseAllowedOrigins(
