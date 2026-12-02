@@ -94,8 +94,8 @@ export interface UploadOptions {
   onStageChange?: (stage: 'uploading' | 'extracting' | 'transcribing') => void;
 }
 
-const EXTRACT_TIMEOUT_MS = 120_000;
-const RECOGNIZE_TIMEOUT_MS = 100_000;
+const EXTRACT_TIMEOUT_MS = 180_000;
+const RECOGNIZE_TIMEOUT_MS = 135_000;
 
 function formatUploadError(rawError: string): string {
   if (rawError.includes('ASR_NOT_CONFIGURED')) {

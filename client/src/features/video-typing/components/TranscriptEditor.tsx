@@ -17,6 +17,7 @@ import {
   Clock,
 } from 'lucide-react';
 import type { TranscriptSegment, VideoLesson, LessonDifficulty } from '../types';
+import { resolveMediaUrl } from '../../../services/api';
 import {
   exportToSrt,
   exportToVtt,
@@ -330,7 +331,7 @@ export const TranscriptEditor: React.FC<TranscriptEditorProps> = ({
           <div className="bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 shadow-lg relative group">
             <video
               ref={videoRef}
-              src={initialLesson.videoUrl}
+              src={resolveMediaUrl(initialLesson.videoUrl)}
               onTimeUpdate={handleTimeUpdate}
               onSeeked={handleSeeked}
               onPlay={() => setIsPlaying(true)}

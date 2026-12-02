@@ -34,12 +34,14 @@ const nodeEnv = process.env.NODE_ENV || 'development';
 const clientUrl = process.env.CLIENT_URL || (nodeEnv === 'production' ? '' : 'http://localhost:5173');
 
 export const config = {
+  host: (process.env.HOST || '0.0.0.0').trim(),
   port: parseInt(process.env.PORT || '5000', 10),
   nodeEnv,
   isProduction: nodeEnv === 'production',
   clientUrl,
   apiPrefix: process.env.API_PREFIX || '/api',
   trustProxy: process.env.TRUST_PROXY === 'true' || nodeEnv === 'production',
+  requestTimeoutMs: Math.max(30_000, parseInt(process.env.REQUEST_TIMEOUT_MS || '180000', 10)),
   allowedOrigins: parseAllowedOrigins(
     nodeEnv,
     clientUrl,

@@ -30,6 +30,16 @@ export const createApp = (): Express => {
         return callback(new Error(`CORS blocked for origin: ${normalized}`));
       },
       credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'Range', 'X-Upload-Delete-Token'],
+      exposedHeaders: [
+        'Content-Range',
+        'Accept-Ranges',
+        'Content-Length',
+        'RateLimit-Limit',
+        'RateLimit-Remaining',
+        'RateLimit-Reset',
+      ],
     })
   );
 

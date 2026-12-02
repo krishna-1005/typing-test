@@ -11,7 +11,7 @@ import { DashboardPage } from '../../pages/DashboardPage';
 import { VideoTypingPage } from '../../features/video-typing/pages/VideoTypingPage';
 import { PracticePlaceholderPage } from '../../pages/PracticePlaceholderPage';
 import { NotFoundPage } from '../../pages/NotFoundPage';
-import { resolveApiUrl, resolveMediaUrl } from '../api';
+import { normalizeApiBaseUrl, resolveApiUrl, resolveMediaUrl } from '../api';
 import { TranscribeService } from '../../features/video-typing/services/transcribeService';
 
 function createMemoryStorage(): Storage {
@@ -140,6 +140,17 @@ describe('Frontend Production Readiness Checks', () => {
   });
 
   it('resolves API and media URLs cleanly and forwards delete ownership headers', async () => {
+    expect(normalizeApiBaseUrl(undefined)).toBe('/api');
+    expect(normalizeApiBaseUrl('/api/')).toBe('/api');
+    expect(normalizeApiBaseUrl('https://vocalearn-api.onrender.com')).toBe(
+      'https://vocalearn-api.onrender.com/api'
+    );
+    expect(normalizeApiBaseUrl('https://vocalearn-api.onrender.com/')).toBe(
+      'https://vocalearn-api.onrender.com/api'
+    );
+    expect(normalizeApiBaseUrl('https://vocalearn-api.onrender.com/api/')).toBe(
+      'https://vocalearn-api.onrender.com/api'
+    );
     expect(resolveApiUrl('/transcribe/status')).toBe('/api/transcribe/status');
     expect(resolveMediaUrl('/api/transcribe/video/video-1.mp4')).toBe(
       '/api/transcribe/video/video-1.mp4'

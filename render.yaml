@@ -1,0 +1,46 @@
+services:
+  - type: web
+    name: vocalearn-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 5000
+      - key: TRUST_PROXY
+        value: "true"
+      - key: SERVE_CLIENT_DIST
+        value: "false"
+      - key: FFMPEG_PATH
+        value: /usr/bin/ffmpeg
+      - key: REQUEST_TIMEOUT_MS
+        value: "180000"
+      - key: MAX_UPLOAD_SIZE_MB
+        value: "100"
+      - key: UPLOAD_TEMP_DIR
+        value: /app/server/temp_uploads
+      - key: UPLOAD_TTL_MINUTES
+        value: "1440"
+      - key: CLIENT_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3-flash-preview
+      - key: GEMINI_FALLBACK_MODEL
+        value: gemini-3.5-flash-lite
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: UPLOAD_TOKEN_SECRET
+        generateValue: true
+

@@ -20,15 +20,28 @@ if (typeof cleanupInterval.unref === 'function') {
   cleanupInterval.unref();
 }
 
-const server = app.listen(config.port, async () => {
+const server = app.listen(config.port, config.host, async () => {
   const ffmpeg = await audioExtractionService.checkAvailability();
   console.log(`===============================================`);
   console.log(`🚀 VocaLearn API Server (${config.nodeEnv})`);
-  console.log(`📡 Port: ${config.port}`);
+  console.log(`📡 Listening: http://${config.host}:${config.port}`);
   console.log(`🩺 Health: ${config.apiPrefix}/health`);
   console.log(`🎬 FFmpeg: ${ffmpeg.available ? 'ready' : 'UNAVAILABLE (install ffmpeg or set FFMPEG_PATH)'}`);
+  console.log(
+    `🌐 CORS Origins: ${
+      config.allowedOrigins.length > 0 ? config.allowedOrigins.join(', ') : '(none configured)'
+    }`
+  );
+  console.log(
+    `💾 Temp Storage: ${config.uploadTempDir} (ephemeral-local, TTL=${config.uploadTtlMinutes}m)`
+  );
   console.log(`===============================================`);
 });
+
+// Align HTTP keep-alive & request timeouts cleanly for reverse proxies (Render) and 100MB media processing
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
+server.requestTimeout = config.requestTimeoutMs;
 
 const shutdown = (signal: string) => {
   console.log(`[Server] Received ${signal}, shutting down gracefully...`);
